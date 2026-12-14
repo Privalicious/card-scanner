@@ -42,12 +42,12 @@ Data and images belong to their publishers and TCGplayer. Thanks to tcgcsv.com a
 
 **First run:** open the **Card data** tab, pick your games and tap **Download card data** (about 5 MB, a minute or so to save). After that, scanning works offline and prices refresh once a day when you open the app.
 
-**Scanning:** hold the card inside the frame.
-- **Single**: tap the shutter for each card.
-- **Binder**: tap Start and move from card to card; a card is added once it reads the same twice in a row.
-- Foil and condition switches apply to the next scans. Orange-outlined cards were a guess: tap any scanned card to pick another printing, search by name, or change finish and condition. Then **Add to collection**.
+**Scanning:** it's a live scanner, with no shutter button. Hold a card in the frame and it's added to the tray as soon as it reads the same card twice in a row. Move to the next card and keep going. To scan another copy of the same card, take it out of the frame for a moment and bring it back.
+- The label under the frame shows what the camera currently reads. If it isn't sure (orange text), tap the label to add it anyway.
+- Foil and condition switches apply to the next cards. Tap any card in the tray to pick another printing, search by name, or change finish and condition. Then **Add to collection**.
+- Pause, the light, tap-to-focus and pinch-to-zoom are available while scanning.
 
-**How it reads cards:** Google ML Kit text recognition on the phone reads the card name and collector number (plus the set code on Magic cards). `src/lib/match.ts` scores those against the card database. Simulated scans against the real catalogs (`npm test`) currently pick the right card 93% of the time for Magic, 98% for Pokémon and 97% for Riftbound, with no confident wrong picks; real photos will differ.
+**How it reads cards:** VisionCamera with Google ML Kit text recognition reads every few camera frames on the phone, picking up the card name and collector number (plus the set code on Magic cards). `src/lib/match.ts` scores those against the card database. Simulated scans against the real catalogs (`npm test`) currently pick the right card 93% of the time for Magic, 98% for Pokémon and 97% for Riftbound, with no confident wrong picks; real photos will differ.
 
 **Build:** every push to `main` that touches `app/` builds a release APK in GitHub Actions (`.github/workflows/android.yml`) and publishes it to the `app-latest` release. Pull requests get the APK as a run artifact. The APK is signed with React Native's standard debug key unless the repo secrets `ANDROID_KEYSTORE_B64` and `ANDROID_KEYSTORE_PASSWORD` are set.
 

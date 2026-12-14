@@ -25,10 +25,18 @@
       "expo-router",
       "expo-sqlite",
       [
-        "expo-camera",
+        "react-native-vision-camera-ocr-plus",
         {
-          "cameraPermission": "Card Scanner uses the camera to read your cards.",
-          "recordAudioAndroid": false
+          "disableTranslate": true,
+          "disableNonLatinTextRecognition": true
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26
+          }
         }
       ]
     ]
