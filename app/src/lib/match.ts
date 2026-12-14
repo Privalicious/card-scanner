@@ -1,0 +1,133 @@
+import { nameScore, normalize, numberKey } from "./text";
+
+export type GameKey = "mtg" | "pokemon" | "riftbound";
+
+/** A line of recognized text with its vertical position (0 = top of photo, 1 = bottom). */
+export interface OcrLine {
+  text: string;
+  y: number;
+  /** Height of the line as a share of the photo height; bigger text is likelier the card name. */
+  h?: number;
+}
+
+export interface Features {
+  names: string[]; // normalized name candidates, best first
+  numbers: { key: string; total?: string }[]; // collector numbers found
+  setCodes: string[]; // uppercase tokens that may be set codes, e.g. FDN, OGN
+}
+
+export interface CandidateCard {
+  pid: number;
+  game: GameKey;
+  name: string;
+  norm: string;
+  numKey: string;
+  number: string;
+  setAbbr: string;
+}
+
+export interface Scored<C extends CandidateCard = CandidateCard> {
+  card: C;
+  score: number;
+}
+
+const NUM_FRACTION = /\b([A-Z]{0,4}\d{1,4}[a-z*★]?)\s*\/\s*([A-Z]{0,4}\d{1,4})\b/g;
+const BARE_NUMBER = /^(?:[A-Z]{0,4})?\d{1,4}[a-z★]?$/;
+const SET_TOKEN = /^[A-Z0-9]{2,5}$/;
+// Words printed on cards that are never names.
+const NOISE = new Set(
+  [
+    "basic", "stage 1", "stage 2", "trainer", "item", "supporter", "stadium", "energy", "hp",
+    "creature", "instant", "sorcery", "enchantment", "artifact", "land", "legendary", "planeswalker",
+    "unit", "spell", "gear", "rune", "battlefield", "legend", "champion", "illus", "illustrated by",
+    "weakness", "resistance", "retreat", "ability", "evolves from", "tm", "en",
+  ].map(normalize),
+);
+
+export function extractFeatures(lines: OcrLine[]): Features {
+  const names: { n: string; w: number }[] = [];
+  const numbers: Features["numbers"] = [];
+  const setCodes: string[] = [];
+
+  for (const line of lines) {
+    const text = line.text.trim();
+    if (!text) continue;
+
+    // Collector numbers like 006/017, 227*/221, TG05/TG30
+    for (const m of text.matchAll(NUM_FRACTION)) {
+      numbers.push({ key: numberKey(m[1]), total: numberKey(m[2]) });
+    }
+    // Bottom-of-card tokens: bare numbers (modern Magic "0249") and set codes
+    if (line.y > 0.6) {
+      for (const tok of text.split(/[\s•·.|]+/)) {
+        if (BARE_NUMBER.test(tok) && !text.includes("/")) numbers.push({ key: numberKey(tok) });
+        else if (SET_TOKEN.test(tok) && /[A-Z]/.test(tok) && tok.length >= 3) setCodes.push(tok);
+      }
+    }
+
+    // Name candidates: mostly letters, not too long, toward the top of the card
+    if (/^illus/i.test(text)) continue; // artist credit
+    const n = normalize(text.replace(/\b\d+\s*HP\b/i, ""));
+    const letters = n.replace(/[^a-z]/g, "").length;
+    if (letters >= 3 && n.length <= 40 && letters / Math.max(1, n.replace(/ /g, "").length) > 0.8 && !NOISE.has(n)) {
+      // Weight: nearer the top and bigger text is better
+      const w = (1 - line.y) * 2 + (line.h ?? 0.03) * 10;
+      names.push({ n, w });
+    }
+  }
+
+  names.sort((a, b) => b.w - a.w);
+  return {
+    names: [...new Set(names.map((x) => x.n))].slice(0, 5),
+    numbers: dedupe(numbers, (x) => `${x.key}/${x.total ?? ""}`),
+    setCodes: [...new Set(setCodes)],
+  };
+}
+
+function dedupe<T>(xs: T[], key: (x: T) => string): T[] {
+  const seen = new Set<string>();
+  return xs.filter((x) => (seen.has(key(x)) ? false : (seen.add(key(x)), true)));
+}
+
+/**
+ * Scores catalog candidates against what was read off the card.
+ * Name carries most of the weight; collector number and set code pick the
+ * exact printing among cards with the same name.
+ */
+export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]): Scored<C>[] {
+  const out: Scored<C>[] = [];
+  for (const card of cards) {
+    let name = 0;
+    for (const n of f.names) name = Math.max(name, nameScore(n, card.norm));
+
+    let num = 0;
+    for (const x of f.numbers) {
+      if (x.key === card.numKey) {
+        num = Math.max(num, 0.8);
+        const total = card.number.includes("/") ? numberKey(card.number.split("/")[1]) : undefined;
+        if (x.total && total && x.total === total) num = 1;
+      }
+    }
+
+    const set = f.setCodes.some((s) => s.toUpperCase() === card.setAbbr.toUpperCase()) ? 1 : 0;
+
+    const score = name * 0.62 + num * 0.3 + set * 0.08;
+    out.push({ card, score });
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+
+/** A match is trusted when the name reads well and it clearly beats the runner-up. */
+export function isConfident(scored: Scored[]): boolean {
+  if (!scored.length) return false;
+  const [a, b] = scored;
+  if (a.score < 0.72) return false;
+  return !b || a.score - b.score >= 0.04 || a.card.norm === b.card.norm && a.score >= 0.9;
+}
+
+/** What to fetch from the card database for a set of features. */
+export function lookupKeys(f: Features): { numKeys: string[]; prefixes: string[] } {
+  const prefixes = new Set<string>();
+  for (const n of f.names.slice(0, 3)) if (n.length >= 3) prefixes.add(n.slice(0, 3));
+  return { numKeys: [...new Set(f.numbers.map((x) => x.key))], prefixes: [...prefixes] };
+}

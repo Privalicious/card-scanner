@@ -1,0 +1,127 @@
+import { existsSync, readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { extractFeatures, isConfident, lookupKeys, scoreCandidates, type CandidateCard, type GameKey } from "../match";
+import { catalogNorm, numberKey } from "../text";
+
+const card = (pid: number, name: string, number: string, setAbbr: string, game: GameKey = "pokemon"): CandidateCard => ({
+  pid, game, name, norm: catalogNorm(name, number), number, numKey: numberKey(number), setAbbr,
+});
+
+describe("extractFeatures", () => {
+  it("reads a Pokémon card: name at top, number at bottom", () => {
+    const f = extractFeatures([
+      { text: "BASIC", y: 0.04 },
+      { text: "Pikachu", y: 0.06, h: 0.05 },
+      { text: "60 HP", y: 0.06 },
+      { text: "Thunder Shock 20", y: 0.6 },
+      { text: "Illus. Mitsuhiro Arita 025/165 •", y: 0.95 },
+    ]);
+    expect(f.names[0]).toBe("pikachu");
+    expect(f.numbers).toContainEqual({ key: "25", total: "165" });
+  });
+
+  it("reads a modern Magic card: bare number and set code at bottom-left", () => {
+    const f = extractFeatures([
+      { text: "Llanowar Elves", y: 0.05, h: 0.04 },
+      { text: "Creature — Elf Druid", y: 0.57 },
+      { text: "0227 C", y: 0.94 },
+      { text: "FDN • EN", y: 0.96 },
+    ]);
+    expect(f.names[0]).toBe("llanowar elves");
+    expect(f.numbers.map((n) => n.key)).toContain("227");
+    expect(f.setCodes).toContain("FDN");
+  });
+});
+
+describe("scoreCandidates", () => {
+  const pool = [
+    card(1, "Pikachu", "025/165", "MEW"),
+    card(2, "Pikachu", "049/198", "SVI"),
+    card(3, "Pichu", "024/165", "MEW"),
+    card(4, "Mewtwo Star", "103/110", "HL"),
+  ];
+
+  it("uses the collector number to pick the right printing", () => {
+    const f = extractFeatures([{ text: "Pikachu", y: 0.05 }, { text: "025/165", y: 0.95 }]);
+    const s = scoreCandidates(f, pool);
+    expect(s[0].card.pid).toBe(1);
+    expect(isConfident(s)).toBe(true);
+  });
+
+  it("tolerates OCR mistakes in the name", () => {
+    const f = extractFeatures([{ text: "Plkachu", y: 0.05 }, { text: "049/198", y: 0.95 }]);
+    expect(scoreCandidates(f, pool)[0].card.pid).toBe(2);
+  });
+
+  it("matches a printed name against a catalog name with a variant suffix", () => {
+    const f = extractFeatures([{ text: "Mewtwo", y: 0.05 }, { text: "103/110", y: 0.95 }]);
+    expect(scoreCandidates(f, pool)[0].card.pid).toBe(4);
+  });
+
+  it("is not confident when nothing reads well", () => {
+    const f = extractFeatures([{ text: "Blurry", y: 0.05 }]);
+    expect(isConfident(scoreCandidates(f, pool))).toBe(false);
+  });
+});
+
+// Simulated scans against the real catalogs, when downloaded to /tmp/cat
+// (curl the *-catalog.json.gz files from the data-latest release).
+const CAT = process.env.CATALOG_DIR ?? "/tmp/cat";
+const games: GameKey[] = ["mtg", "pokemon", "riftbound"];
+const haveCatalogs = games.every((g) => existsSync(`${CAT}/${g}.json.gz`));
+
+(haveCatalogs ? describe : describe.skip)("simulated scans on the real catalogs", () => {
+  // Deterministic pseudo-random numbers so the test is repeatable
+  let seed = 42;
+  const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+
+  function typo(s: string): string {
+    if (s.length < 5 || rand() > 0.5) return s;
+    const i = 1 + Math.floor(rand() * (s.length - 2));
+    const swaps: Record<string, string> = { l: "1", i: "l", o: "0", e: "c", n: "m", a: "o" };
+    return s.slice(0, i) + (swaps[s[i]] ?? s[i]) + s.slice(i + 1);
+  }
+
+  for (const game of games) {
+    it(`finds the right card for most ${game} scans`, () => {
+      const cat = JSON.parse(gunzipSync(readFileSync(`${CAT}/${game}.json.gz`)).toString());
+      const sets = new Map<number, string>(cat.sets.map((s: any[]) => [s[0], s[1]]));
+      const all: CandidateCard[] = cat.cards.map((r: any[]) => card(r[0], r[1], r[3], sets.get(r[2]) ?? "", game));
+      const byNum = new Map<string, CandidateCard[]>();
+      const byPrefix = new Map<string, CandidateCard[]>();
+      for (const c of all) {
+        (byNum.get(c.numKey) ?? byNum.set(c.numKey, []).get(c.numKey)!).push(c);
+        const p = c.norm.slice(0, 3);
+        (byPrefix.get(p) ?? byPrefix.set(p, []).get(p)!).push(c);
+      }
+
+      let right = 0, sameName = 0, confidentWrong = 0;
+      const N = 400;
+      for (let i = 0; i < N; i++) {
+        const target = all[Math.floor(rand() * all.length)];
+        const printed = target.norm; // what the card actually prints, roughly
+        const num = game === "mtg" && !target.number.includes("/") ? target.number.padStart(4, "0") : target.number;
+        const lines = [
+          { text: typo(printed), y: 0.05, h: 0.045 },
+          { text: game === "mtg" ? `${num} R` : num, y: 0.94 },
+          { text: game === "pokemon" ? "Illus. Someone" : `${target.setAbbr} • EN`, y: 0.96 },
+        ];
+        const f = extractFeatures(lines);
+        const { numKeys, prefixes } = lookupKeys(f);
+        const cands = new Map<number, CandidateCard>();
+        for (const k of numKeys) for (const c of byNum.get(k) ?? []) cands.set(c.pid, c);
+        for (const p of prefixes) for (const c of byPrefix.get(p) ?? []) cands.set(c.pid, c);
+        const s = scoreCandidates(f, [...cands.values()]);
+        const top = s[0]?.card;
+        if (top?.pid === target.pid) right++;
+        else if (top && top.norm === target.norm && top.numKey === target.numKey) sameName++;
+        else { if (isConfident(s)) confidentWrong++; if (process.env.SHOW_MISSES) console.log(JSON.stringify({ want: [target.name, target.number, target.setAbbr], got: top && [top.name, top.number, top.setAbbr, s[0].score.toFixed(2)], f })); }
+      }
+      const rate = (right + sameName) / N;
+      // eslint-disable-next-line no-console
+      console.log(`${game}: exact ${right}/${N}, same name+number (other variant) ${sameName}, confidently wrong ${confidentWrong}`);
+      expect(rate).toBeGreaterThan(0.85);
+      expect(confidentWrong / N).toBeLessThan(0.05);
+    });
+  }
+});

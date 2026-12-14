@@ -5,7 +5,7 @@ A personal Android app, in the spirit of ManaBox, for scanning **Magic: The Gath
 ## Plan
 
 1. **Card data and prices** (this folder: `data/`). Done.
-2. **Scanner app**: Expo / React Native, Android first. On-device text recognition of name and collector number, single and binder scan modes, foil and condition.
+2. **Scanner app** (`app/`): Expo / React Native, Android. Done, needs testing on a real phone.
 3. **Collection**: binders, quantities, price history, CSV export.
 4. **Share links**: a free web page listing cards marked for trade or sale.
 
@@ -35,3 +35,20 @@ npm run build          # everything, about a minute plus the Scryfall download
 ```
 
 Data and images belong to their publishers and TCGplayer. Thanks to tcgcsv.com and Scryfall.
+
+## Android app (`app/`)
+
+**Install:** on your Android phone, open the [latest release](../../releases/tag/app-latest), download `card-scanner.apk` and open it. Android will ask you to allow installs from your browser the first time. New builds install over the old one and keep your collection.
+
+**First run:** open the **Card data** tab, pick your games and tap **Download card data** (about 5 MB, a minute or so to save). After that, scanning works offline and prices refresh once a day when you open the app.
+
+**Scanning:** hold the card inside the frame.
+- **Single**: tap the shutter for each card.
+- **Binder**: tap Start and move from card to card; a card is added once it reads the same twice in a row.
+- Foil and condition switches apply to the next scans. Orange-outlined cards were a guess: tap any scanned card to pick another printing, search by name, or change finish and condition. Then **Add to collection**.
+
+**How it reads cards:** Google ML Kit text recognition on the phone reads the card name and collector number (plus the set code on Magic cards). `src/lib/match.ts` scores those against the card database. Simulated scans against the real catalogs (`npm test`) currently pick the right card 93% of the time for Magic, 98% for Pokémon and 97% for Riftbound, with no confident wrong picks; real photos will differ.
+
+**Build:** every push to `main` that touches `app/` builds a release APK in GitHub Actions (`.github/workflows/android.yml`) and publishes it to the `app-latest` release. Pull requests get the APK as a run artifact. The APK is signed with React Native's standard debug key unless the repo secrets `ANDROID_KEYSTORE_B64` and `ANDROID_KEYSTORE_PASSWORD` are set.
+
+Local development needs Android Studio: `cd app && npm install && npx expo run:android`.
