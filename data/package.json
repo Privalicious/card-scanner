@@ -1,0 +1,12 @@
+{
+  "name": "card-scanner-data",
+  "private": true,
+  "type": "module",
+  "description": "Builds the card catalog and daily price files for the card scanner app",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "build": "node src/build.ts",
+    "build:sample": "node src/build.ts --out out-sample --max-groups 3 --no-scryfall",
+    "test": "node --test test/*.test.ts"
+  }
+}

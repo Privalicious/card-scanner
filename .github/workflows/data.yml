@@ -1,0 +1,56 @@
+name: Daily card data
+
+# tcgcsv.com refreshes TCGplayer prices around 20:00 UTC, so run after that.
+on:
+  schedule:
+    - cron: "40 20 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["data/**", ".github/workflows/data.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: card-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: data
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - name: Build catalog and prices
+        run: node src/build.ts --out out
+      - name: Publish latest data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # "data-latest" always holds today's files; the app reads manifest.json first.
+          gh release view data-latest >/dev/null 2>&1 || \
+            gh release create data-latest --title "Latest card data" \
+              --notes "Rebuilt daily from TCGplayer prices via tcgcsv.com. Read manifest.json first." --latest=false
+          gh release upload data-latest out/* --clobber
+      - name: Keep a dated copy of prices for history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          day=$(date -u +%F)
+          mkdir -p dated
+          for f in out/*-prices.json.gz; do
+            cp "$f" "dated/${day}-$(basename "$f")"
+          done
+          tag="prices-$(date -u +%Y-%m)"
+          gh release view "$tag" >/dev/null 2>&1 || \
+            gh release create "$tag" --title "Daily prices $(date -u +%Y-%m)" \
+              --notes "One file per game per day: YYYY-MM-DD-<game>-prices.json.gz" --latest=false
+          gh release upload "$tag" dated/* --clobber
