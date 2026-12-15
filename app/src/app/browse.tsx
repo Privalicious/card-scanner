@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { BackHandler, FlatList, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { CardDetail } from "../components/CardDetail";
 import { CardImage } from "../components/CardImage";
+import { BinderPages } from "../components/BinderPages";
+import { ProgressRing } from "../components/ProgressRing";
 import { FilterSheet } from "../components/FilterSheet";
 import { money, rarityLabel } from "../lib/cards";
 import { cardsInSet, getMoves, getPrices, listSets, ownedPids, searchByName, type CardRecord, type PriceData, type SetSummary } from "../lib/db";
@@ -27,7 +29,8 @@ export default function Browse() {
   const [open, setOpen] = useState<number | null>(null);
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [sheet, setSheet] = useState(false);
-  const [grid, setGrid] = useState(false);
+  const [view, setView] = useState<"list" | "grid" | "binder">("list");
+  const grid = view === "grid";
   const { width } = useWindowDimensions();
 
   const refreshOwned = useCallback(() => {
@@ -169,11 +172,15 @@ export default function Browse() {
               <Pressable onPress={() => setSet(null)} hitSlop={8}>
                 <Text style={s.link}>‹ All sets</Text>
               </Pressable>
-              <Text style={s.setTitle} numberOfLines={1}>{set.name}</Text>
-              <Text style={s.dim}>
-                {set.abbr} · {set.cards} cards · You own {ownedHere} of {set.cards}
-              </Text>
-              <Bar value={ownedHere / Math.max(1, set.cards)} />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                <ProgressRing value={ownedHere / Math.max(1, set.cards)} size={58} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.setTitle} numberOfLines={1}>{set.name}</Text>
+                  <Text style={s.dim}>
+                    {set.abbr} · {set.cards} cards · You own {ownedHere} of {set.cards}
+                  </Text>
+                </View>
+              </View>
             </View>
           )}
           <View style={s.tools}>
@@ -186,18 +193,17 @@ export default function Browse() {
               <Text style={s.toolText} numberOfLines={1}>{SORT_SHORT[filters.sort]}</Text>
             </Pressable>
             <View style={s.seg}>
-              <Pressable onPress={() => setGrid(true)} style={[s.segItem, grid && s.segOn]} accessibilityLabel="Grid view">
-                <Text style={s.segText}>Grid</Text>
-              </Pressable>
-              <Pressable onPress={() => setGrid(false)} style={[s.segItem, !grid && s.segOn]} accessibilityLabel="List view">
-                <Text style={s.segText}>List</Text>
-              </Pressable>
+              {(["list", "grid", "binder"] as const).map((v) => (
+                <Pressable key={v} onPress={() => setView(v)} style={[s.segItem, view === v && s.segOn]} accessibilityLabel={`${v} view`}>
+                  <Text style={s.segText}>{v === "list" ? "List" : v === "grid" ? "Grid" : "Binder"}</Text>
+                </Pressable>
+              ))}
             </View>
           </View>
           <Text style={[s.dim, { paddingHorizontal: 12, paddingBottom: 6 }]}>
             {rows.length.toLocaleString()} card{rows.length === 1 ? "" : "s"} · worth {money(setValue)}
           </Text>
-          <FlatList
+          {view === "binder" ? <BinderPages rows={rows} onOpen={setOpen} /> : <FlatList
             key={grid ? "grid" : "list"}
             data={rows}
             keyExtractor={(r) => String(r.card.pid)}
@@ -211,7 +217,7 @@ export default function Browse() {
               </Text>
             }
             renderItem={grid ? renderTile : renderRow}
-          />
+          />}
         </>
       )}
       {/* The set list stays mounted while you're in a set, so it keeps your scroll position */}
@@ -228,12 +234,12 @@ export default function Browse() {
           keyExtractor={(x) => String(x.id)}
           renderItem={({ item }) => (
             <Pressable onPress={() => { setFilters((f) => ({ ...DEFAULT_FILTERS, sort: f.sort, foil: f.foil })); setSet(item); }} style={s.row}>
+              <ProgressRing value={item.owned / Math.max(1, item.cards)} size={40} />
               <View style={{ flex: 1, gap: 3 }}>
                 <Text style={s.name} numberOfLines={1}>{item.name}</Text>
                 <Text style={s.dim}>
                   {item.abbr} · {item.released?.slice(0, 4)} · {item.cards} cards{item.owned ? ` · own ${item.owned}` : ""}
                 </Text>
-                {item.owned > 0 && <Bar value={item.owned / item.cards} />}
               </View>
               <Text style={s.dim}>›</Text>
             </Pressable>
@@ -260,14 +266,6 @@ export default function Browse() {
 
 function Change({ value }: { value: number }) {
   return <Text style={{ fontSize: 11, fontWeight: "700", color: value > 0 ? C.good : C.bad }}>{percent(value)}</Text>;
-}
-
-function Bar({ value }: { value: number }) {
-  return (
-    <View style={s.bar}>
-      <View style={[s.barFill, { width: `${Math.min(100, Math.round(value * 100))}%` }]} />
-    </View>
-  );
 }
 
 const s = themed(() => StyleSheet.create({
