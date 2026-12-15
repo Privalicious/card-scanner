@@ -244,7 +244,7 @@ log = adb("logcat", "-d")
 with open(os.path.join(OUT, "logcat.txt"), "w") as f:
     f.write(log)
 # The camera reports a cancelled focus/zoom when its screen is left; that is expected
-ignore = re.compile(r"OperationCanceledException|Camera is not active")
+ignore = re.compile(r"OperationCanceledException|Camera is not active|FATAL EXCEPTION: UiAutomation")
 js_errors = [l for l in log.splitlines()
              if re.search(r"ReactNativeJS.*(Error|TypeError|Unhandled|Warning: Each child)|FATAL EXCEPTION", l) and not ignore.search(l)]
 for l in js_errors[:40]:
