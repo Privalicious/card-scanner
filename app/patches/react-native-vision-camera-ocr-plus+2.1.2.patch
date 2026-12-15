@@ -1,0 +1,77 @@
+diff --git a/node_modules/react-native-vision-camera-ocr-plus/android/src/main/java/com/margelo/nitro/visioncameraocrplus/HybridTextRecognizer.kt b/node_modules/react-native-vision-camera-ocr-plus/android/src/main/java/com/margelo/nitro/visioncameraocrplus/HybridTextRecognizer.kt
+index ac2464d..6b9bf04 100644
+--- a/node_modules/react-native-vision-camera-ocr-plus/android/src/main/java/com/margelo/nitro/visioncameraocrplus/HybridTextRecognizer.kt
++++ b/node_modules/react-native-vision-camera-ocr-plus/android/src/main/java/com/margelo/nitro/visioncameraocrplus/HybridTextRecognizer.kt
+@@ -123,7 +123,10 @@ class HybridTextRecognizer : HybridTextRecognizerSpec() {
+     val needsManualRotation = rotationDegrees != 0 && scanRegion != null
+     val rotatedBitmap = if (needsManualRotation) rotateBitmap(softwareBitmap, rotationDegrees) else softwareBitmap
+     if (rotatedBitmap !== softwareBitmap && !softwareBitmap.isRecycled) softwareBitmap.recycle()
+-    val croppedBitmap = applyScanRegion(rotatedBitmap)
++    val regionBitmap = applyScanRegion(rotatedBitmap)
++    // card-scanner patch: stretch the contrast of dark or flat frames (black cards on a dark mat)
++    val croppedBitmap = enhanceContrast(regionBitmap)
++    if (croppedBitmap !== regionBitmap && regionBitmap !== rotatedBitmap && !regionBitmap.isRecycled) regionBitmap.recycle()
+     val inputImage = InputImage.fromBitmap(croppedBitmap, if (needsManualRotation) 0 else rotationDegrees)
+ 
+     // Run ML Kit off the frame thread.
+@@ -254,6 +257,60 @@ class HybridTextRecognizer : HybridTextRecognizerSpec() {
+     return Bitmap.createBitmap(bitmap, left, top, width, height)
+   }
+ 
++  /**
++   * card-scanner patch. Black-bordered cards on a dark table give the camera a
++   * dark, low-contrast frame and ML Kit misses the grey-on-black text. When the
++   * frame is dark or flat, stretch its brightness so the darkest 2% of pixels
++   * become black and the brightest 2% become white. Bright, contrasty frames
++   * are passed through untouched.
++   */
++  private fun enhanceContrast(src: Bitmap): Bitmap {
++    return try {
++      val sw = 48
++      val sh = maxOf(1, src.height * sw / maxOf(1, src.width))
++      val small = Bitmap.createScaledBitmap(src, sw, sh, true)
++      val px = IntArray(sw * sh)
++      small.getPixels(px, 0, sw, 0, 0, sw, sh)
++      if (small !== src) small.recycle()
++      val hist = IntArray(256)
++      var sum = 0L
++      for (c in px) {
++        val y = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
++        hist[y]++
++        sum += y
++      }
++      val n = px.size
++      val mean = (sum / n).toInt()
++      fun pct(p: Double): Int {
++        val target = (n * p).toInt()
++        var acc = 0
++        for (i in 0..255) {
++          acc += hist[i]
++          if (acc > target) return i
++        }
++        return 255
++      }
++      val lo = pct(0.02)
++      val hi = pct(0.98)
++      if (hi - lo >= 170 && mean in 70..190) return src
++      val scale = (245f / maxOf(hi - lo, 24)).coerceIn(1f, 4f)
++      val offset = -lo * scale + 5f
++      val cm = android.graphics.ColorMatrix(floatArrayOf(
++        scale, 0f, 0f, 0f, offset,
++        0f, scale, 0f, 0f, offset,
++        0f, 0f, scale, 0f, offset,
++        0f, 0f, 0f, 1f, 0f,
++      ))
++      val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
++      android.graphics.Canvas(out).drawBitmap(src, 0f, 0f, android.graphics.Paint().apply {
++        colorFilter = android.graphics.ColorMatrixColorFilter(cm)
++      })
++      out
++    } catch (_: Throwable) {
++      src
++    }
++  }
++
+   private fun copyToSoftwareBitmap(bitmap: Bitmap): Bitmap? {
+     return bitmap.copy(Bitmap.Config.ARGB_8888, false)
+   }

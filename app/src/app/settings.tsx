@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { DEFAULT_FEEDBACK, loadFeedback, saveFeedback, scanFeedback, type FeedbackPrefs } from "../lib/feedback";
+import { storedCounts } from "../lib/db";
 import type { GameKey } from "../lib/match";
 import { ALL_GAMES, enabledGames, GAME_LABELS, lastSync, setEnabledGames, sync } from "../lib/sync";
 import { C } from "../lib/theme";
@@ -12,11 +13,13 @@ export default function Settings() {
   const [info, setInfo] = useState<{ pricesAsOf: string | null; checkedAt: string | null }>({ pricesAsOf: null, checkedAt: null });
 
   const [fb, setFb] = useState<FeedbackPrefs>(DEFAULT_FEEDBACK);
+  const [counts, setCounts] = useState<Record<string, { cards: number; sets: number }>>({});
 
   const refreshInfo = useCallback(async () => {
     setGames(await enabledGames());
     setInfo(await lastSync());
     setFb(await loadFeedback());
+    setCounts(await storedCounts());
   }, []);
 
   const setFeedback = async (patch: Partial<FeedbackPrefs>) => {
@@ -68,6 +71,11 @@ export default function Settings() {
       <View style={s.box}>
         <Text style={s.dim}>Prices as of: {info.pricesAsOf ? new Date(info.pricesAsOf).toLocaleString() : "not downloaded yet"}</Text>
         <Text style={s.dim}>Last checked: {info.checkedAt ? new Date(info.checkedAt).toLocaleString() : "never"}</Text>
+        {games.map((g) => (
+          <Text key={g} style={s.dim}>
+            {GAME_LABELS[g]} on this phone: {counts[g] ? `${counts[g].cards.toLocaleString()} cards in ${counts[g].sets.toLocaleString()} sets` : "not downloaded"}
+          </Text>
+        ))}
       </View>
 
       <Pressable disabled={busy} onPress={() => run(true)} style={s.linkBtn}>

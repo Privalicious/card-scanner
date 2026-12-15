@@ -584,3 +584,12 @@ export async function getDetails(card: { pid: number; game: GameKey }): Promise<
     legal: e.l ? formats.map((fmt, i) => [fmt, LEGAL_WORDS[e.l![i]] ?? "not legal"] as [string, string]) : undefined,
   };
 }
+
+/** How many cards and sets of each game are stored on the phone. */
+export async function storedCounts(): Promise<Record<string, { cards: number; sets: number }>> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ game: string; cards: number; sets: number }>(
+    "SELECT game, COUNT(*) AS cards, COUNT(DISTINCT set_id) AS sets FROM cards GROUP BY game",
+  );
+  return Object.fromEntries(rows.map((r) => [r.game, { cards: r.cards, sets: r.sets }]));
+}
