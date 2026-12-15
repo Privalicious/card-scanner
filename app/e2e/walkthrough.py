@@ -217,7 +217,7 @@ if pos:
     adb("shell", "input", "tap", str(pos[0]), str(pos[1]))
     time.sleep(1)
 adb("shell", "input", "keyevent", "111")
-tap(r"^Done$")
+tap(r"^Done$", required=False)
 time.sleep(2)
 shot("trade")
 tab("Settings")
