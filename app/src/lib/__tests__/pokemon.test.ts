@@ -60,9 +60,9 @@ describe("Text outside the card guide", () => {
     expect(kept.map((l) => l.text)).toEqual(["Pikachu", "SVI EN 063/198"]);
   });
 
-  it("keeps everything when too little is inside", () => {
+  it("drops text outside the frame even when little is inside", () => {
     const lines = [line("ASDF", 180, 40), line("Pikachu", 180, 180)];
-    expect(insideGuide(lines, 1920, 1080, "right", guide)).toHaveLength(2);
+    expect(insideGuide(lines, 1920, 1080, "right", guide).map((l) => l.text)).toEqual(["Pikachu"]);
   });
 });
 
@@ -71,4 +71,13 @@ test("readChecks says which parts of the card were read", () => {
   const f = { names: ["moltres ex"], numbers: [{ key: "196" }], setCodes: ["DRI"] };
   expect(readChecks(f, { norm: "team rockets moltres ex", numKey: "196", setAbbr: "DRI" })).toEqual({ name: false, number: true, set: true });
   expect(readChecks({ ...f, names: ["team rockets moltres ex"] }, { norm: "team rockets moltres ex", numKey: "9", setAbbr: "SV10" })).toEqual({ name: true, number: false, set: false });
+});
+
+test("a lone number on a Pokémon card counts for little (attack damage, not the collector number)", () => {
+  const card = (pid: number, name: string, number: string) => ({ pid, game: "pokemon" as const, name, norm: name.toLowerCase(), numKey: number.split("/")[0], number, setAbbr: "DRI" });
+  const cards = [card(1, "Moltres", "110/182"), card(2, "Team Rockets Moltres ex", "208/182")];
+  const loose = scoreCandidates({ names: [], numbers: [{ key: "110" }], setCodes: [] }, cards)[0];
+  expect(loose.score).toBeCloseTo(0.4 * 0.3);
+  const full = scoreCandidates({ names: [], numbers: [{ key: "110", total: "182" }], setCodes: [] }, cards)[0];
+  expect(full.score).toBeCloseTo(0.3);
 });

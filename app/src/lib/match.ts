@@ -152,7 +152,10 @@ export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]
     let num = 0;
     for (const x of f.numbers) {
       if (x.key === card.numKey) {
-        num = Math.max(num, 0.8);
+        // A lone number with no "/total" on a Pokémon card whose number has one is likely
+        // attack damage or HP ("110"), not the collector number: half credit
+        const loose = !x.total && card.game.startsWith("pokemon") && card.number.includes("/");
+        num = Math.max(num, loose ? 0.4 : 0.8);
         const total = card.number.includes("/") ? numberKey(card.number.split("/")[1]) : undefined;
         if (x.total && total && x.total === total) num = 1;
       }

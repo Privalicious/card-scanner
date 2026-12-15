@@ -64,5 +64,6 @@ export function insideGuide(lines: RawLine[], frameW: number, frameH: number, or
     const vy = (l.y + l.height / 2) * scale + oy;
     return Math.abs(vx - cx) <= hw && Math.abs(vy - cy) <= hh;
   });
-  return keep.length >= 2 ? keep : lines;
+  // Text only outside the frame (a keyboard, a box behind the card) is never the card's
+  return keep;
 }

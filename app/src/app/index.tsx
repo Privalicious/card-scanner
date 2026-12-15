@@ -122,10 +122,11 @@ export default function Scan() {
         setSaveBinder(sb && (await listBinders()).some((b) => b.name === sb) ? sb : null);
         const g = await enabledGames();
         setGames(g);
-        // Scanning starts with Magic only (or the first game you have); tap others to add them
+        // One game at a time: the last one you picked, else Magic (or the first game you have)
+        const last = (await getMeta("scanGame")) as GameKey | null;
         setActive((a) => {
-          const kept = a.filter((x) => g.includes(x));
-          return kept.length ? kept : g.includes("mtg") ? ["mtg"] : g.slice(0, 1);
+          const kept = a.filter((x) => g.includes(x)).slice(0, 1);
+          return kept.length ? kept : last && g.includes(last) ? [last] : g.includes("mtg") ? ["mtg"] : g.slice(0, 1);
         });
         const ok = (await Promise.all(g.map((x) => getMeta(`catalog:${x}`)))).some(Boolean);
         setHasData(ok);
@@ -491,7 +492,7 @@ export default function Scan() {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipScroll} contentContainerStyle={s.topRow}>
           {games.map((g) => (
             <Chip key={g} on={active.includes(g)} label={GAME_LABELS[g]}
-              onPress={() => setActive((a) => (a.includes(g) ? (a.length > 1 ? a.filter((x) => x !== g) : a) : [...a, g]))} />
+              onPress={() => { setActive([g]); setMeta("scanGame", g).catch(() => {}); }} />
           ))}
           {active.some((g) => g === "pokemon") && (
             <Chip on={!!pattern} label={PATTERNS.find((p) => p.key === pattern)!.label}

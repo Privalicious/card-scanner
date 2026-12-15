@@ -1,44 +1,44 @@
-import { Accelerometer } from "expo-sensors";
 import { LinearGradient } from "expo-linear-gradient";
-import { useEffect, useRef } from "react";
-import { Animated, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import Animated, { SensorType, useAnimatedSensor, useAnimatedStyle, useFrameCallback, useSharedValue } from "react-native-reanimated";
 
 const MAX_DEG = 12;
 
 /**
  * Tilting the phone tilts the card, and a foil card catches the light: a rainbow sheen slides across it.
- * Uses the accelerometer only while the card is on screen.
+ * Runs entirely on the UI thread (sensor, smoothing and drawing), so it stays smooth while the app is busy.
  */
 export function FoilTilt({ width, height, foil, children }: { width: number; height: number; foil: boolean; children: React.ReactNode }) {
-  const tx = useRef(new Animated.Value(0)).current; // left/right tilt, -1..1
-  const ty = useRef(new Animated.Value(0)).current; // forward/back tilt, -1..1
-  useEffect(() => {
-    let rest: { x: number; y: number } | null = null; // how the phone was held when the page opened
-    let sx = 0, sy = 0;
-    Accelerometer.setUpdateInterval(33);
-    const sub = Accelerometer.addListener(({ x, y }) => {
-      rest ??= { x, y };
-      // Smooth, and measure from how it was first held, so holding it at any angle looks flat
-      sx += (Math.max(-1, Math.min(1, (x - rest.x) * 2.2)) - sx) * 0.25;
-      sy += (Math.max(-1, Math.min(1, (y - rest.y) * 2.2)) - sy) * 0.25;
-      tx.setValue(sx);
-      ty.setValue(sy);
-    });
-    return () => sub.remove();
-  }, [tx, ty]);
+  const gravity = useAnimatedSensor(SensorType.GRAVITY, { interval: 16 });
+  const rest = useSharedValue<{ x: number; y: number } | null>(null); // how the phone was held when the page opened
+  const tx = useSharedValue(0); // left/right tilt, -1..1
+  const ty = useSharedValue(0); // forward/back tilt, -1..1
 
-  const rotateY = tx.interpolate({ inputRange: [-1, 1], outputRange: [`${MAX_DEG}deg`, `-${MAX_DEG}deg`] });
-  const rotateX = ty.interpolate({ inputRange: [-1, 1], outputRange: [`-${MAX_DEG}deg`, `${MAX_DEG}deg`] });
-  const shift = tx.interpolate({ inputRange: [-1, 1], outputRange: [-width * 0.9, width * 0.9] });
-  const shiftY = ty.interpolate({ inputRange: [-1, 1], outputRange: [-height * 0.5, height * 0.5] });
+  useFrameCallback(() => {
+    const { x, y } = gravity.sensor.value;
+    if (x === 0 && y === 0) return; // no reading yet
+    if (!rest.value) rest.value = { x, y };
+    // Gravity is ~9.8 m/s²; a quarter of that off from where you held it is a full tilt
+    const clamp = (v: number) => Math.max(-1, Math.min(1, v));
+    const nx = clamp((x - rest.value.x) / 2.5);
+    const ny = clamp((y - rest.value.y) / 2.5);
+    tx.value += (nx - tx.value) * 0.2;
+    ty.value += (ny - ty.value) * 0.2;
+  });
+
+  const card = useAnimatedStyle(() => ({
+    transform: [{ perspective: 800 }, { rotateX: `${-ty.value * MAX_DEG}deg` }, { rotateY: `${tx.value * MAX_DEG}deg` }],
+  }));
+  const sheen = useAnimatedStyle(() => ({
+    transform: [{ translateX: -tx.value * width * 0.9 }, { translateY: ty.value * height * 0.5 }, { rotate: "-25deg" }],
+  }));
 
   return (
-    <Animated.View style={{ width, height, transform: [{ perspective: 800 }, { rotateX }, { rotateY }] }}>
+    <Animated.View style={[{ width, height }, card]}>
       {children}
       {foil && (
         <View style={[StyleSheet.absoluteFill, { borderRadius: 12, overflow: "hidden" }]} pointerEvents="none">
-          <Animated.View style={{ position: "absolute", left: -width, top: -height * 0.5, width: width * 3, height: height * 2,
-            transform: [{ translateX: shift }, { translateY: shiftY }, { rotate: "-25deg" }], opacity: 0.55 }}>
+          <Animated.View style={[{ position: "absolute", left: -width, top: -height * 0.5, width: width * 3, height: height * 2, opacity: 0.55 }, sheen]}>
             <LinearGradient
               start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }}
               colors={["transparent", "rgba(255,80,160,0.35)", "rgba(255,230,90,0.45)", "rgba(90,255,190,0.4)", "rgba(90,170,255,0.4)", "rgba(200,110,255,0.35)", "transparent"]}
