@@ -69,13 +69,20 @@ def tab(name):
         tap(rf"^{name}$")
 
 
+def screen():
+    m = re.search(r"(\d+)x(\d+)", adb("shell", "wm", "size"))
+    return (int(m.group(1)), int(m.group(2))) if m else (320, 640)
+
+
 def swipe_up():
-    adb("shell", "input", "swipe", "540", "1700", "540", "700", "300")
+    w, h = screen()
+    adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.75)), str(w // 2), str(int(h * 0.3)), "300")
     time.sleep(1.5)
 
 
 def swipe_left():
-    adb("shell", "input", "swipe", "950", "1200", "120", "1200", "250")
+    w, h = screen()
+    adb("shell", "input", "swipe", str(int(w * 0.88)), str(h // 2), str(int(w * 0.1)), str(h // 2), "250")
     time.sleep(2.5)
 
 
