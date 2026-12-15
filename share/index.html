@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Card list</title>
+<style>
+  :root { --bg:#070b14; --card:#0f1626; --line:#1f2a40; --text:#eaf2ff; --dim:#8a97b2; --a:#7cf3ff; --b:#b9a6ff; --good:#5ef2a0; }
+  * { box-sizing: border-box; }
+  body { margin:0; background: radial-gradient(1200px 600px at 20% -10%, #14244a 0%, transparent 60%), var(--bg); color:var(--text);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height:100vh; }
+  header { padding: 22px 16px 10px; max-width: 1100px; margin: 0 auto; }
+  .kind { font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: var(--a); font-weight: 700; }
+  h1 { margin: 4px 0 2px; font-size: 26px; background: linear-gradient(90deg, var(--a), var(--b)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sum { color: var(--dim); }
+  .sum b { color: var(--good); font-size: 18px; }
+  .bar { display:flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px; max-width:1100px; margin:0 auto; position: sticky; top:0; background: rgba(7,11,20,.92); backdrop-filter: blur(8px); z-index: 2; }
+  .chip { border:1px solid var(--line); background: var(--card); color: var(--dim); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .chip.on { border-color: var(--a); color: var(--text); background: rgba(124,243,255,.12); }
+  input, select { background: var(--card); color: var(--text); border:1px solid var(--line); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; }
+  input { flex: 1; min-width: 140px; }
+  main { display:grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; padding: 10px 16px 40px; max-width:1100px; margin:0 auto; }
+  .c { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 8px; display:flex; flex-direction: column; gap: 4px; }
+  .c img { width:100%; aspect-ratio: 63/88; object-fit: cover; border-radius: 8px; background: var(--line); }
+  .n { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row { display:flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .p { color: var(--good); font-weight: 700; }
+  .q { color: var(--a); font-weight: 700; font-size: 12px; }
+  .tags span { font-size: 10px; border:1px solid var(--line); border-radius: 999px; padding: 1px 6px; color: var(--dim); margin-right: 4px; }
+  .empty, .err { color: var(--dim); padding: 40px 16px; text-align: center; grid-column: 1/-1; }
+  footer { color: var(--dim); font-size: 12px; text-align:center; padding: 0 16px 30px; }
+  a { color: var(--a); }
+</style>
+</head>
+<body>
+<header>
+  <div class="kind" id="kind">Card list</div>
+  <h1 id="title">Loading…</h1>
+  <div class="sum" id="sum"></div>
+</header>
+<div class="bar" id="bar" hidden>
+  <span id="flags"></span>
+  <select id="game" aria-label="Game"></select>
+  <select id="sort" aria-label="Sort">
+    <option value="high">Price: high to low</option>
+    <option value="low">Price: low to high</option>
+    <option value="name">Name</option>
+    <option value="set">Set</option>
+  </select>
+  <input id="q" type="search" placeholder="Search cards" aria-label="Search cards">
+</div>
+<main id="grid"></main>
+<footer>Prices are TCGplayer market prices (near mint) on the day the list was shared, via tcgcsv.com. Made with Card Scanner.</footer>
+<script>
+const GAMES = ["mtg", "pokemon", "riftbound", "pokemonjp"];
+const GAME_LABELS = { mtg: "Magic", pokemon: "Pokémon", riftbound: "Riftbound", pokemonjp: "Pokémon JP" };
+const $ = (id) => document.getElementById(id);
+const money = (v) => v == null ? "—" : "$" + v.toFixed(2);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function images(c) {
+  const tcg = `https://tcgplayer-cdn.tcgplayer.com/product/${c.pid}_400w.jpg`;
+  const id = c.scry;
+  if (!id) return [tcg];
+  if (id.startsWith("https://")) return [tcg, id + (id.includes("?") ? "&" : "?") + "w=400&fm=jpg"];
+  if (!/^[0-9a-f-]{36}$/.test(id)) return [tcg];
+  return [`https://cards.scryfall.io/normal/front/${id[0]}/${id[1]}/${id}.jpg`, tcg];
+}
+
+async function decode(frag) {
+  const b64 = frag.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((frag.length + 3) % 4);
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  const raw = JSON.parse(await new Response(stream).text());
+  if (raw.v !== 1) throw new Error("This link was made by a newer version of the app.");
+  return {
+    kind: raw.k, title: raw.t, made: raw.d,
+    cards: raw.c.map(([pid, g, name, setName, number, finish, condition, qty, price, scry, f]) =>
+      ({ pid, game: GAMES[g] ?? "mtg", name, setName, number, finish, condition, qty, price, scry, trade: !!(f & 1), sale: !!(f & 2) })),
+  };
+}
+
+let list, flag = "all";
+function render() {
+  const q = $("q").value.trim().toLowerCase();
+  const g = $("game").value;
+  let cards = list.cards.filter((c) =>
+    (flag === "all" || (flag === "trade" ? c.trade : c.sale)) && (!g || c.game === g) &&
+    (!q || c.name.toLowerCase().includes(q) || c.setName.toLowerCase().includes(q)));
+  const sort = $("sort").value;
+  cards.sort(sort === "name" ? (a, b) => a.name.localeCompare(b.name) : sort === "set" ? (a, b) => a.setName.localeCompare(b.setName) || a.number.localeCompare(b.number, undefined, { numeric: true })
+    : sort === "low" ? (a, b) => (a.price ?? 1e9) - (b.price ?? 1e9) : (a, b) => (b.price ?? -1) - (a.price ?? -1));
+  $("grid").innerHTML = cards.length ? cards.map((c, i) => `
+    <div class="c">
+      <img loading="lazy" alt="${esc(c.name)}" data-i="${i}" data-k="0" src="${esc(images(c)[0])}">
+      <div class="n" title="${esc(c.name)}">${esc(c.name)}</div>
+      <div class="m">${esc(GAME_LABELS[c.game])} · ${esc(c.setName)} · ${esc(c.number)}</div>
+      <div class="m">${esc(c.finish)} · ${esc(c.condition)}</div>
+      <div class="row"><span class="p">${money(c.price)}</span>${c.qty > 1 ? `<span class="q">×${c.qty}</span>` : ""}</div>
+      ${list.kind === "trade" ? `<div class="tags">${c.trade ? "<span>Trade</span>" : ""}${c.sale ? "<span>Sale</span>" : ""}</div>` : ""}
+    </div>`).join("") : `<div class="empty">No cards match.</div>`;
+  $("grid").querySelectorAll("img").forEach((img) => img.addEventListener("error", () => {
+    const urls = images(cards[+img.dataset.i]); const k = +img.dataset.k + 1;
+    if (k < urls.length) { img.dataset.k = k; img.src = urls[k]; }
+  }));
+}
+
+(async () => {
+  const frag = location.hash.slice(1);
+  try {
+    if (!frag) throw new Error("This page shows a card list shared from the Card Scanner app. The link looks incomplete.");
+    list = await decode(frag);
+  } catch (e) {
+    $("title").textContent = "Can't open this list";
+    $("grid").innerHTML = `<div class="err">${esc(e.message || "The link looks damaged. Ask for it again.")}</div>`;
+    return;
+  }
+  const kind = list.kind === "want" ? "Want list" : "For trade / sale";
+  $("kind").textContent = kind;
+  $("title").textContent = list.title || kind;
+  document.title = list.title || kind;
+  const copies = list.cards.reduce((n, c) => n + c.qty, 0);
+  const value = list.cards.reduce((n, c) => n + (c.price ?? 0) * c.qty, 0);
+  $("sum").innerHTML = `${copies} card${copies === 1 ? "" : "s"} · <b>${money(value)}</b> · shared ${esc(new Date(list.made + "T12:00:00Z").toLocaleDateString())}`;
+  const games = [...new Set(list.cards.map((c) => c.game))];
+  $("game").innerHTML = `<option value="">All games</option>` + games.map((g) => `<option value="${g}">${GAME_LABELS[g]}</option>`).join("");
+  $("game").hidden = games.length < 2;
+  if (list.kind === "trade" && list.cards.some((c) => c.sale) && list.cards.some((c) => c.trade)) {
+    $("flags").innerHTML = ["all", "trade", "sale"].map((f) => `<button class="chip${f === flag ? " on" : ""}" data-f="${f}">${f === "all" ? "All" : f === "trade" ? "For trade" : "For sale"}</button>`).join(" ");
+    $("flags").addEventListener("click", (e) => {
+      const f = e.target.dataset?.f; if (!f) return;
+      flag = f; $("flags").querySelectorAll(".chip").forEach((b) => b.classList.toggle("on", b.dataset.f === f)); render();
+    });
+  }
+  ["q", "game", "sort"].forEach((id) => $(id).addEventListener("input", render));
+  $("bar").hidden = false;
+  render();
+})();
+</script>
+</body>
+</html>

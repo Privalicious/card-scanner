@@ -3,7 +3,9 @@ import { useFocusEffect } from "expo-router";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useCallback, useMemo, useState } from "react";
-import { FlatList, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, Modal, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+import * as Clipboard from "expo-clipboard";
+import { encodeShare, SHARE_MAX, type ShareCard, type ShareList } from "../lib/share";
 import { BinderPicker } from "../components/BinderPicker";
 import { CardDetail } from "../components/CardDetail";
 import { CardImage } from "../components/CardImage";
@@ -39,6 +41,7 @@ export default function Collection() {
   const [managing, setManaging] = useState<string | null>(null);
   const [newBinder, setNewBinder] = useState(false);
   const [paying, setPaying] = useState<Row | null>(null);
+  const [sharing, setSharing] = useState<ShareList | null>(null);
 
   const load = useCallback(async () => {
     const [r, w, h, b] = await Promise.all([listCollection(), listWants(), collectionValueHistory(), listBinders()]);
@@ -103,6 +106,21 @@ export default function Collection() {
   const wantTotal = shownWants.reduce((sum, w) => sum + (priceOf(prices.get(w.pid), w.finish) ?? 0) * w.qty, 0);
 
   const shelfLabel = shelf.kind === "all" ? "your collection" : shelf.kind === "none" ? "cards in no binder" : shelf.name;
+
+  const shareTrade = () => {
+    const cards: ShareCard[] = rows.filter((r) => r.for_trade || r.for_sale).map((r) => ({
+      pid: r.pid, game: r.game, name: r.name, setName: r.setName ?? "", number: r.number ?? "", finish: r.finish, condition: r.condition,
+      qty: r.qty, price: priceOf(prices.get(r.pid), r.finish) ?? null, scry: r.scry ?? null, trade: !!r.for_trade, sale: !!r.for_sale,
+    }));
+    setSharing({ kind: "trade", title: "Trade list", made: new Date().toISOString().slice(0, 10), cards });
+  };
+  const shareWants = () => {
+    const cards: ShareCard[] = wants.map((w) => ({
+      pid: w.pid, game: w.game, name: w.name, setName: w.setName ?? "", number: w.number ?? "", finish: w.finish, condition: "NM",
+      qty: w.qty, price: priceOf(prices.get(w.pid), w.finish) ?? null, scry: w.scry ?? null,
+    }));
+    setSharing({ kind: "want", title: "Want list", made: new Date().toISOString().slice(0, 10), cards });
+  };
 
   const header = (
     <View>
@@ -178,6 +196,12 @@ export default function Collection() {
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 12, marginBottom: 8 }}>
         <TextInput placeholder={tab === "owned" ? "Search your cards" : "Search your want list"} placeholderTextColor={C.dim}
           value={query} onChangeText={setQuery} style={s.input} />
+        {(tab === "owned" ? rows.length > 0 : wants.length > 0) && (
+          <Pressable onPress={tab === "owned" ? shareTrade : shareWants} hitSlop={8} style={s.iconBtn} accessibilityLabel="Share link">
+            <MaterialCommunityIcons name="link-variant" size={18} color={C.accent} />
+            <Text style={s.link}>Share</Text>
+          </Pressable>
+        )}
         {tab === "owned" && rows.length > 0 && (
           <Pressable onPress={() => exportCsv().catch(() => {})} hitSlop={8} style={s.iconBtn} accessibilityLabel="Export CSV">
             <MaterialCommunityIcons name="export-variant" size={18} color={C.accent} />
@@ -282,6 +306,7 @@ export default function Collection() {
           onClose={() => setNewBinder(false)}
         />
       )}
+      {sharing && <ShareDialog list={sharing} onClose={() => setSharing(null)} />}
       {paying && (
         <PaidDialog
           row={paying}
@@ -337,6 +362,46 @@ function PaidDialog({ row, now, onClose, onSave }: { row: Row; now: number | nul
           <Pressable disabled={value === undefined} onPress={() => value !== undefined && onSave(value)} style={[s.btn, value === undefined && { opacity: 0.4 }]}>
             <Text style={s.btnText}>{value === null ? "Clear price paid" : "Save"}</Text>
           </Pressable>
+        </Pressable>
+      </Pressable>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+/** Makes a link anyone can open in a browser to see your trade/sale list or want list; no app or account needed. */
+function ShareDialog({ list, onClose }: { list: ShareList; onClose: () => void }) {
+  const [title, setTitle] = useState(list.title);
+  const [copied, setCopied] = useState(false);
+  const n = list.cards.length;
+  const url = n ? encodeShare({ ...list, title: title.trim() }) : "";
+  return (
+    <Modal transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <Pressable style={s.backdrop} onPress={onClose}>
+        <Pressable style={s.dialog} onPress={() => {}}>
+          <Text style={s.dialogTitle}>{list.kind === "want" ? "Share your want list" : "Share what's for trade or sale"}</Text>
+          {n === 0 ? (
+            <Text style={s.dim}>Nothing is marked yet. Tap Trade or Sale on the cards you want to offer, then share again.</Text>
+          ) : (
+            <>
+              <Text style={s.dim}>
+                {n} card{n === 1 ? "" : "s"}{n > SHARE_MAX ? ` (the first ${SHARE_MAX} go in the link)` : ""}. Anyone with the link sees this list
+                in a browser, with today's prices. Nothing is uploaded: the list is inside the link, so share it again after changes.
+              </Text>
+              <TextInput value={title} onChangeText={setTitle} placeholder="Title" placeholderTextColor={C.dim}
+                style={[s.input, { flex: 0, marginHorizontal: 0 }]} accessibilityLabel="List title" maxLength={60} />
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <Pressable onPress={() => Share.share({ message: url }).catch(() => {})} style={[s.btn, { flex: 1 }]}>
+                  <Text style={s.btnText}>Share link</Text>
+                </Pressable>
+                <Pressable onPress={() => Clipboard.setStringAsync(url).then(() => setCopied(true)).catch(() => {})}
+                  style={[s.btn, { flex: 1, backgroundColor: C.card, borderWidth: 1, borderColor: C.line }]}>
+                  <Text style={[s.btnText, { color: C.text }]}>{copied ? "Copied ✓" : "Copy link"}</Text>
+                </Pressable>
+              </View>
+            </>
+          )}
         </Pressable>
       </Pressable>
       </KeyboardAvoidingView>
