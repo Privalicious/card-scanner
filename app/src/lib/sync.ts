@@ -67,7 +67,7 @@ export async function sync(onProgress: Progress = () => {}, force = false): Prom
     }
     if (force || (await getMeta(`prices:${game}`)) !== info.prices.sha) {
       onProgress(`Downloading ${label} prices…`);
-      await importPrices(await fetchGz(info.prices.file), manifest.pricesAsOf);
+      await importPrices(game, await fetchGz(info.prices.file), manifest.pricesAsOf);
       await setMeta(`prices:${game}`, info.prices.sha);
     }
     if (info.prints && (force || (await getMeta(`prints:${game}`)) !== info.prints.sha)) {
@@ -85,7 +85,7 @@ export async function sync(onProgress: Progress = () => {}, force = false): Prom
   onProgress("Up to date");
 }
 
-type CardRow = [number, string, number, string, string, string | null];
+type CardRow = [number, string, number, string, string, string | null, string?, string?];
 interface CatalogFile { game: GameKey; sets: [number, string, string, string][]; cards: CardRow[] }
 
 async function importCatalog(game: GameKey, cat: CatalogFile, progress: (n: number) => void) {
@@ -102,10 +102,10 @@ async function importCatalog(game: GameKey, cat: CatalogFile, progress: (n: numb
     let done = 0;
     for (const chunk of chunks(cat.cards, 250)) {
       await db.runAsync(
-        `INSERT OR REPLACE INTO cards (pid, game, name, norm, set_id, number, num_key, rarity, scry)
-         VALUES ${chunk.map(() => "(?,?,?,?,?,?,?,?,?)").join(",")}`,
-        chunk.flatMap(([pid, name, setId, number, rarity, scry]) => [
-          pid, game, name, catalogNorm(name, number), setId, number, numberKey(number), rarity, scry,
+        `INSERT OR REPLACE INTO cards (pid, game, name, norm, set_id, number, num_key, rarity, scry, colors, ctype)
+         VALUES ${chunk.map(() => "(?,?,?,?,?,?,?,?,?,?,?)").join(",")}`,
+        chunk.flatMap(([pid, name, setId, number, rarity, scry, colors, ctype]) => [
+          pid, game, name, catalogNorm(name, number), setId, number, numberKey(number), rarity, scry, colors ?? null, ctype ?? null,
         ]),
       );
       done += chunk.length;
@@ -114,9 +114,12 @@ async function importCatalog(game: GameKey, cat: CatalogFile, progress: (n: numb
   });
 }
 
-interface PricesFile { prices: Record<string, Record<string, [number | null, number | null]>> }
+interface PricesFile {
+  prices: Record<string, Record<string, [number | null, number | null]>>;
+  moves?: { since: string; prev: Record<string, Record<string, number>> };
+}
 
-async function importPrices(file: PricesFile, asOf: string) {
+async function importPrices(game: GameKey, file: PricesFile, asOf: string) {
   const db = await getDb();
   const day = asOf.slice(0, 10);
   const entries = Object.entries(file.prices);
@@ -127,6 +130,16 @@ async function importPrices(file: PricesFile, asOf: string) {
         chunk.flatMap(([pid, data]) => [Number(pid), JSON.stringify(data)]),
       );
     }
+    // Price movers: replace this game's
+    await db.runAsync("DELETE FROM moves WHERE pid IN (SELECT pid FROM cards WHERE game = ?)", game);
+    const moves = Object.entries(file.moves?.prev ?? {}).flatMap(([pid, f]) => Object.entries(f).map(([finish, prev]) => [Number(pid), finish, prev] as const));
+    for (const chunk of chunks(moves, 300)) {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO moves (pid, finish, prev) VALUES ${chunk.map(() => "(?,?,?)").join(",")}`,
+        chunk.flatMap((m) => [...m]),
+      );
+    }
+    if (file.moves) await setMeta(`movesSince:${game}`, file.moves.since);
     // Keep a daily price point for every card you own, for price history
     const owned = await db.getAllAsync<{ pid: number }>("SELECT DISTINCT pid FROM collection");
     for (const { pid } of owned) {

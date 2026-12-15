@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isSingle, releaseDatesOf, riftImageFor, toCardRow, toPriceEntries } from "../src/build.ts";
+import { computeMoves, isSingle, mtgInfo, releaseDatesOf, riftImageFor, toCardRow, toPriceEntries } from "../src/build.ts";
 
 const card = {
   productId: 652771,
@@ -58,4 +58,16 @@ test("riftbound pictures fall back to the card with the longest matching name", 
   assert.equal(riftImageFor(1, "Anything", images), "https://x/own.png");
   assert.equal(riftImageFor(2, "Jinx Loose Cannon Metal Prize Wall", images), "https://x/jinx.png");
   assert.equal(riftImageFor(3, "Sprite Buff", images), null);
+});
+
+test("magic colours and main type come from the front face", () => {
+  assert.deepEqual(mtgInfo({ colors: ["W", "U"], type_line: "Artifact Creature — Golem" }), { colors: "WU", type: "Creature" });
+  assert.deepEqual(mtgInfo({ card_faces: [{ colors: ["G"], type_line: "Land — Forest" }, { type_line: "Sorcery" }] }), { colors: "G", type: "Land" });
+  assert.deepEqual(mtgInfo({ colors: [], type_line: "Token Creature — Spirit", layout: "token" }), { colors: "", type: "Token" });
+});
+
+test("price movers keep cards worth $1+ that moved 5% or more", () => {
+  const now = { "1": { Normal: [1, 12] as [number, number] }, "2": { Normal: [1, 10.2] as [number, number] }, "3": { Normal: [0.1, 0.5] as [number, number] } };
+  const old = { "1": { Normal: [1, 10] as [number, number] }, "2": { Normal: [1, 10] as [number, number] }, "3": { Normal: [0.1, 0.2] as [number, number] } };
+  assert.deepEqual(computeMoves(now, old), { "1": { Normal: 10 } });
 });

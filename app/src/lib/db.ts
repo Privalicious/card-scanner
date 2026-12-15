@@ -39,6 +39,12 @@ const MIGRATIONS = [
   `
   CREATE TABLE prints (pid INTEGER PRIMARY KEY, fp TEXT NOT NULL);
   `,
+  // Magic colours and card type for filters; last week's prices for price movers
+  `
+  ALTER TABLE cards ADD COLUMN colors TEXT;
+  ALTER TABLE cards ADD COLUMN ctype TEXT;
+  CREATE TABLE moves (pid INTEGER NOT NULL, finish TEXT NOT NULL, prev REAL NOT NULL, PRIMARY KEY (pid, finish));
+  `,
 ];
 
 async function open() {
@@ -69,10 +75,14 @@ export interface CardRecord extends CandidateCard {
   setName: string;
   rarity: string;
   scry: string | null;
+  /** Magic only: WUBRG letters, "" for colourless */
+  colors?: string | null;
+  /** Magic only: main card type, e.g. Creature */
+  ctype?: string | null;
 }
 
 const CARD_SELECT = `
-  SELECT c.pid, c.game, c.name, c.norm, c.number, c.num_key AS numKey, c.rarity, c.scry,
+  SELECT c.pid, c.game, c.name, c.norm, c.number, c.num_key AS numKey, c.rarity, c.scry, c.colors, c.ctype,
          s.abbr AS setAbbr, s.name AS setName, s.released
   FROM cards c LEFT JOIN sets s ON s.id = c.set_id`;
 
@@ -249,17 +259,44 @@ export interface SetSummary {
   name: string;
   released: string;
   cards: number;
+  /** How many different cards of the set you own */
+  owned: number;
 }
 
 /** Every set of a game that has singles, newest first, with its card count. */
 export async function listSets(game: GameKey): Promise<SetSummary[]> {
   const db = await getDb();
   return db.getAllAsync<SetSummary>(
-    `SELECT s.id, s.game, s.abbr, s.name, s.released, COUNT(c.pid) AS cards
+    `SELECT s.id, s.game, s.abbr, s.name, s.released, COUNT(c.pid) AS cards,
+            COUNT(o.pid) AS owned
      FROM sets s JOIN cards c ON c.set_id = s.id
+     LEFT JOIN (SELECT DISTINCT pid FROM collection) o ON o.pid = c.pid
      WHERE s.game = ? GROUP BY s.id ORDER BY s.released DESC, s.name`,
     game,
   );
+}
+
+/** Every card id you own at least one of. */
+export async function ownedPids(): Promise<Set<number>> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ pid: number }>("SELECT DISTINCT pid FROM collection");
+  return new Set(rows.map((r) => r.pid));
+}
+
+/** Market price about a week ago, per finish, for cards that moved 5%+. */
+export async function getMoves(pids: number[]): Promise<Map<number, Record<string, number>>> {
+  const out = new Map<number, Record<string, number>>();
+  if (!pids.length) return out;
+  const db = await getDb();
+  for (let i = 0; i < pids.length; i += 500) {
+    const chunk = pids.slice(i, i + 500);
+    const rows = await db.getAllAsync<{ pid: number; finish: string; prev: number }>(
+      `SELECT pid, finish, prev FROM moves WHERE pid IN (${chunk.map(() => "?").join(",")})`,
+      chunk,
+    );
+    for (const r of rows) out.set(r.pid, { ...out.get(r.pid), [r.finish]: r.prev });
+  }
+  return out;
 }
 
 /** Cards in a set, in collector-number order. */

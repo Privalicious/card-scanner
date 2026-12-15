@@ -9,7 +9,7 @@
 //                          [--max-groups N] [--no-scryfall]
 
 import { mkdir, writeFile } from "node:fs/promises";
-import { gzipSync, createGunzip } from "node:zlib";
+import { gzipSync, gunzipSync, createGunzip } from "node:zlib";
 import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
@@ -56,7 +56,11 @@ export type SetRow = [number, string, string, string];
  * image: a Scryfall id for Magic, a full picture URL for Riftbound (Riot's
  * own art, used where TCGplayer has no picture), or null.
  */
-export type CardRow = [number, string, number, string, string, string | null];
+export type CardRow = [number, string, number, string, string, string | null, string?, string?];
+// Magic only, from Scryfall: [6] colours as WUBRG letters ("" = colourless), [7] main card type
+
+/** Market prices from about a week ago, for "price movers": pid -> finish -> market then. */
+export interface Moves { since: string; prev: Record<string, Record<string, number>> }
 /** subType -> [low, market] in USD; null where TCGplayer has none */
 export type PriceEntry = Record<string, [number | null, number | null]>;
 
@@ -72,6 +76,8 @@ export interface Prices {
   /** tcgcsv's own last-updated stamp, i.e. when TCGplayer prices were pulled */
   pricesAsOf: string;
   prices: Record<string, PriceEntry>;
+  /** Cards worth $1+ whose market price moved 5%+ since `moves.since` */
+  moves?: Moves;
 }
 
 // ---- http ----
@@ -131,7 +137,7 @@ export function isSingle(p: TcgProduct): boolean {
 }
 
 export function toCardRow(p: TcgProduct, scryfall?: Map<number, string>): CardRow {
-  return [
+  const row: CardRow = [
     p.productId,
     p.cleanName || p.name,
     p.groupId,
@@ -139,6 +145,9 @@ export function toCardRow(p: TcgProduct, scryfall?: Map<number, string>): CardRo
     ext(p, "Rarity") ?? "",
     scryfall?.get(p.productId) ?? null,
   ];
+  const info = scryfall && mtgInfoById.get(p.productId);
+  if (info) row.push(info.colors, info.type);
+  return row;
 }
 
 export function toPriceEntries(prices: TcgPrice[], keep: Set<number>): Record<string, PriceEntry> {
@@ -153,7 +162,22 @@ export function toPriceEntries(prices: TcgPrice[], keep: Set<number>): Record<st
 
 // ---- scryfall ----
 
-/** Streams Scryfall's default-cards bulk file into tcgplayerId -> scryfallId. */
+export interface MtgInfo { colors: string; type: string }
+const MAIN_TYPES = ["Creature", "Planeswalker", "Battle", "Land", "Instant", "Sorcery", "Artifact", "Enchantment"];
+
+/** Colour letters and main card type from a Scryfall card (front face for two-faced cards). */
+export function mtgInfo(c: { colors?: string[]; type_line?: string; layout?: string; card_faces?: { colors?: string[]; type_line?: string }[] }): MtgInfo {
+  const face = c.card_faces?.[0];
+  const colors = (c.colors ?? face?.colors ?? []).join("");
+  const typeLine = (face?.type_line ?? c.type_line ?? "").split("—")[0];
+  const isToken = c.layout === "token" || c.layout === "double_faced_token" || /\bToken\b/.test(typeLine);
+  const type = isToken ? "Token" : MAIN_TYPES.find((t) => typeLine.includes(t)) ?? "Other";
+  return { colors, type };
+}
+
+export const mtgInfoById = new Map<number, MtgInfo>();
+
+/** Streams Scryfall's default-cards bulk file into tcgplayerId -> scryfallId (and fills mtgInfoById). */
 async function loadScryfallMap(): Promise<Map<number, string>> {
   const meta = await getJson<{ jsonl_download_uri?: string; download_uri?: string }>(
     "https://api.scryfall.com/bulk-data/default-cards",
@@ -168,8 +192,12 @@ async function loadScryfallMap(): Promise<Map<number, string>> {
   for await (const line of lines) {
     if (!line.trim()) continue;
     const c = JSON.parse(line);
-    if (c.tcgplayer_id) map.set(c.tcgplayer_id, c.id);
-    if (c.tcgplayer_etched_id) map.set(c.tcgplayer_etched_id, c.id);
+    const info = mtgInfo(c);
+    for (const tid of [c.tcgplayer_id, c.tcgplayer_etched_id]) {
+      if (!tid) continue;
+      map.set(tid, c.id);
+      mtgInfoById.set(tid, info);
+    }
   }
   log(`scryfall: ${map.size} tcgplayer ids mapped`);
   return map;
@@ -223,6 +251,39 @@ export function riftImageFor(pid: number, name: string, images: RiftImages): str
     if (hit) return hit;
   }
   return null;
+}
+
+// ---- price movers ----
+
+const RELEASES = "https://github.com/Privalicious/card-scanner/releases/download";
+
+/** The dated price file from 7 days ago, or the oldest kept since then. */
+async function loadOldPrices(game: GameKey, today: Date): Promise<{ day: string; prices: Record<string, PriceEntry> } | null> {
+  for (let back = 7; back >= 1; back--) {
+    const d = new Date(today.getTime() - back * 86400e3).toISOString().slice(0, 10);
+    try {
+      const res = await fetch(`${RELEASES}/prices-${d.slice(0, 7)}/${d}-${game}-prices.json.gz`, { headers: { "User-Agent": USER_AGENT } });
+      if (!res.ok) continue;
+      const file = JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString()) as Prices;
+      return { day: d, prices: file.prices };
+    } catch {
+      // try a more recent day
+    }
+  }
+  return null;
+}
+
+export function computeMoves(now: Record<string, PriceEntry>, old: Record<string, PriceEntry>): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {};
+  for (const [pid, finishes] of Object.entries(now)) {
+    for (const [finish, [, market]] of Object.entries(finishes)) {
+      const before = old[pid]?.[finish]?.[1];
+      if (market == null || before == null || Math.max(market, before) < 1) continue;
+      if (Math.abs(market - before) / before < 0.05) continue;
+      (out[pid] ??= {})[finish] = before;
+    }
+  }
+  return out;
 }
 
 // ---- print fingerprints ----
@@ -331,6 +392,11 @@ async function main() {
     }
     const catalog: Catalog = { game, generatedAt, sets, cards };
     const priceFile: Prices = { game, generatedAt, pricesAsOf, prices };
+    const old = await loadOldPrices(game, new Date());
+    if (old) {
+      priceFile.moves = { since: old.day, prev: computeMoves(prices, old.prices) };
+      log(`${game}: ${Object.keys(priceFile.moves.prev).length} price movers since ${old.day}`);
+    }
     const catGz = gzipSync(JSON.stringify(catalog), { level: 9 });
     const priceGz = gzipSync(JSON.stringify(priceFile), { level: 9 });
     await writeFile(join(outDir, `${game}-catalog.json.gz`), catGz);

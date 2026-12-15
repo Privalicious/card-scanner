@@ -1,10 +1,12 @@
 import { useFocusEffect } from "expo-router";
-import { CardImage } from "../components/CardImage";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BackHandler, FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { BackHandler, FlatList, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { CardDetail } from "../components/CardDetail";
-import { money, pickFinish, priceOf } from "../lib/cards";
-import { cardsInSet, getPrices, listSets, searchByName, type CardRecord, type PriceData, type SetSummary } from "../lib/db";
+import { CardImage } from "../components/CardImage";
+import { FilterSheet } from "../components/FilterSheet";
+import { money } from "../lib/cards";
+import { cardsInSet, getMoves, getPrices, listSets, ownedPids, searchByName, type CardRecord, type PriceData, type SetSummary } from "../lib/db";
+import { activeCount, applyFilters, DEFAULT_FILTERS, percent, rarityCounts, SORT_LABELS, type Filters, type Row } from "../lib/filters";
 import type { GameKey } from "../lib/match";
 import { enabledGames, GAME_LABELS } from "../lib/sync";
 import { normalize } from "../lib/text";
@@ -18,10 +20,20 @@ export default function Browse() {
   const [set, setSet] = useState<SetSummary | null>(null);
   const [cards, setCards] = useState<CardRecord[]>([]);
   const [prices, setPrices] = useState<Map<number, PriceData>>(new Map());
+  const [moves, setMoves] = useState<Map<number, Record<string, number>>>(new Map());
+  const [owned, setOwned] = useState<Set<number>>(new Set());
   const [query, setQuery] = useState("");
   const [setFilter, setSetFilter] = useState("");
   const [open, setOpen] = useState<CardRecord | null>(null);
-  const [sort, setSort] = useState<SortKey>("number");
+  const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
+  const [sheet, setSheet] = useState(false);
+  const [grid, setGrid] = useState(false);
+  const { width } = useWindowDimensions();
+
+  const refreshOwned = useCallback(() => {
+    ownedPids().then(setOwned);
+    if (game) listSets(game).then(setSets);
+  }, [game]);
 
   useFocusEffect(
     useCallback(() => {
@@ -29,12 +41,14 @@ export default function Browse() {
         setGames(g);
         setGame((cur) => (cur && g.includes(cur) ? cur : g[0] ?? null));
       });
+      ownedPids().then(setOwned);
     }, []),
   );
 
   useEffect(() => {
     if (!game) return;
     setSet(null);
+    setFilters(DEFAULT_FILTERS);
     listSets(game).then(setSets);
   }, [game]);
 
@@ -44,11 +58,15 @@ export default function Browse() {
     (async () => {
       const q = normalize(query);
       let list: CardRecord[] = [];
-      if (game && q.length >= 2) list = await searchByName([game], q, 150);
+      if (game && q.length >= 2) list = await searchByName([game], q, 300);
       else if (set) list = await cardsInSet(set.id);
       if (stale) return;
       setCards(list);
-      setPrices(await getPrices(list.map((c) => c.pid)));
+      const pids = list.map((c) => c.pid);
+      const [p, m] = await Promise.all([getPrices(pids), getMoves(pids)]);
+      if (stale) return;
+      setPrices(p);
+      setMoves(m);
     })();
     return () => {
       stale = true;
@@ -75,22 +93,13 @@ export default function Browse() {
   }, [sets, setFilter]);
 
   const searching = normalize(query).length >= 2;
-
-  // Cards come in collector-number (set) or relevance (search) order; price sorts reorder them
-  const shownCards = useMemo(() => {
-    if (sort === "number") return cards;
-    const price = (c: CardRecord) => {
-      const p = prices.get(c.pid);
-      return priceOf(p, pickFinish(p, false));
-    };
-    const dir = sort === "high" ? -1 : 1;
-    // Cards with no price always go last
-    return [...cards].sort((a, b) => {
-      const pa = price(a), pb = price(b);
-      if (pa == null || pb == null) return pa == null ? (pb == null ? 0 : 1) : -1;
-      return (pa - pb) * dir;
-    });
-  }, [cards, prices, sort]);
+  const rows = useMemo(() => applyFilters(cards, prices, owned, moves, filters), [cards, prices, owned, moves, filters]);
+  const rarities = useMemo(() => rarityCounts(cards), [cards]);
+  const setValue = useMemo(() => rows.reduce((sum, r) => sum + (r.price ?? 0), 0), [rows]);
+  const ownedHere = useMemo(() => cards.filter((c) => owned.has(c.pid)).length, [cards, owned]);
+  const nFilters = activeCount(filters);
+  const cols = 3;
+  const tile = (width - 24 - (cols - 1) * 10) / cols;
 
   if (!games.length) {
     return (
@@ -99,6 +108,36 @@ export default function Browse() {
       </View>
     );
   }
+
+  const renderRow = ({ item }: { item: Row }) => (
+    <Pressable onPress={() => setOpen(item.card)} style={s.row}>
+      <CardImage card={item.card} width={40} />
+      <View style={{ flex: 1 }}>
+        <Text style={s.name} numberOfLines={1}>{item.card.name}</Text>
+        <Text style={s.dim} numberOfLines={1}>
+          {searching ? `${item.card.setName} · ` : ""}#{item.card.number} · {item.card.rarity}
+          {item.owned ? <Text style={{ color: C.good }}> · Owned</Text> : null}
+        </Text>
+      </View>
+      <View style={{ alignItems: "flex-end" }}>
+        <Text style={s.price}>{money(item.price)}</Text>
+        {item.change != null && <Change value={item.change} />}
+        {filters.foil && <Text style={s.small}>Foil</Text>}
+      </View>
+    </Pressable>
+  );
+
+  const renderTile = ({ item }: { item: Row }) => (
+    <Pressable onPress={() => setOpen(item.card)} style={{ width: tile, gap: 3 }}>
+      <CardImage card={item.card} width={tile} size="large" />
+      <Text style={s.tileName} numberOfLines={1}>{item.card.name}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Text style={s.tilePrice}>{money(item.price)}</Text>
+        {item.change != null && <Change value={item.change} />}
+        {item.owned && <Text style={[s.small, { color: C.good }]}>Owned</Text>}
+      </View>
+    </Pressable>
+  );
 
   return (
     <View style={s.page}>
@@ -121,83 +160,110 @@ export default function Browse() {
       {(searching || set) && (
         <>
           {!searching && set && (
-            <Pressable onPress={() => setSet(null)} style={s.crumb}>
-              <Text style={s.link}>‹ All sets</Text>
-              <Text style={s.crumbTitle} numberOfLines={1}>{set.name}</Text>
-            </Pressable>
-          )}
-          <View style={s.sortRow}>
-            <Text style={s.dim}>Sort</Text>
-            {SORTS.map(([key, label]) => (
-              <Pressable key={key} onPress={() => setSort(key)} style={[s.sortChip, sort === key && s.chipOn]}>
-                <Text style={s.sortText}>{searching && key === "number" ? "Best match" : label}</Text>
+            <View style={s.setHead}>
+              <Pressable onPress={() => setSet(null)} hitSlop={8}>
+                <Text style={s.link}>‹ All sets</Text>
               </Pressable>
-            ))}
+              <Text style={s.setTitle} numberOfLines={1}>{set.name}</Text>
+              <Text style={s.dim}>
+                {set.abbr} · {set.cards} cards · You own {ownedHere} of {set.cards}
+              </Text>
+              <Bar value={ownedHere / Math.max(1, set.cards)} />
+            </View>
+          )}
+          <View style={s.tools}>
+            <Pressable onPress={() => setSheet(true)} style={[s.toolBtn, nFilters > 0 && s.toolOn]}>
+              <Text style={[s.toolText, nFilters > 0 && { color: C.accent, fontWeight: "700" }]}>
+                {nFilters ? `Filters · ${nFilters}` : "Filters"}
+              </Text>
+            </Pressable>
+            <Pressable onPress={() => setSheet(true)} style={s.toolBtn}>
+              <Text style={s.toolText} numberOfLines={1}>{SORT_LABELS[filters.sort]}</Text>
+            </Pressable>
+            <View style={s.seg}>
+              <Pressable onPress={() => setGrid(true)} style={[s.segItem, grid && s.segOn]} accessibilityLabel="Grid view">
+                <Text style={s.segText}>Grid</Text>
+              </Pressable>
+              <Pressable onPress={() => setGrid(false)} style={[s.segItem, !grid && s.segOn]} accessibilityLabel="List view">
+                <Text style={s.segText}>List</Text>
+              </Pressable>
+            </View>
           </View>
+          <Text style={[s.dim, { paddingHorizontal: 12, paddingBottom: 6 }]}>
+            {rows.length.toLocaleString()} card{rows.length === 1 ? "" : "s"} · worth {money(setValue)}
+          </Text>
           <FlatList
-            data={shownCards}
-            keyExtractor={(c) => String(c.pid)}
-            initialNumToRender={20}
-            ListEmptyComponent={<Text style={[s.dim, { padding: 20, textAlign: "center" }]}>{searching ? "No cards found" : "Loading…"}</Text>}
-            renderItem={({ item }) => {
-              const p = prices.get(item.pid);
-              return (
-                <Pressable onPress={() => setOpen(item)} style={s.row}>
-                  <CardImage card={item} width={40} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.name} numberOfLines={1}>{item.name}</Text>
-                    <Text style={s.dim} numberOfLines={1}>{searching ? `${item.setName} · ` : ""}#{item.number} · {item.rarity}</Text>
-                  </View>
-                  <View style={{ alignItems: "flex-end" }}>
-                    <Text style={s.price}>{money(priceOf(p, pickFinish(p, false)))}</Text>
-                    {p && Object.keys(p).length > 1 && <Text style={s.small}>{Object.keys(p).length} finishes</Text>}
-                  </View>
-                </Pressable>
-              );
-            }}
+            key={grid ? "grid" : "list"}
+            data={rows}
+            keyExtractor={(r) => String(r.card.pid)}
+            numColumns={grid ? cols : 1}
+            columnWrapperStyle={grid ? { gap: 10, paddingHorizontal: 12 } : undefined}
+            contentContainerStyle={grid ? { gap: 14, paddingBottom: 24 } : undefined}
+            initialNumToRender={grid ? 12 : 20}
+            ListEmptyComponent={
+              <Text style={[s.dim, { padding: 20, textAlign: "center" }]}>
+                {cards.length ? "No cards match these filters" : searching ? "No cards found" : "Loading…"}
+              </Text>
+            }
+            renderItem={grid ? renderTile : renderRow}
           />
         </>
       )}
       {/* The set list stays mounted while you're in a set, so it keeps your scroll position */}
       <View style={{ flex: 1, display: searching || set ? "none" : "flex" }}>
-          <TextInput
-            placeholder="Filter sets"
-            placeholderTextColor={C.dim}
-            value={setFilter}
-            onChangeText={setSetFilter}
-            style={[s.input, { marginTop: 0 }]}
-          />
-          <FlatList
-            data={shownSets}
-            keyExtractor={(x) => String(x.id)}
-            renderItem={({ item }) => (
-              <Pressable onPress={() => setSet(item)} style={s.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.name} numberOfLines={1}>{item.name}</Text>
-                  <Text style={s.dim}>{item.abbr} · {item.released?.slice(0, 4)} · {item.cards} cards</Text>
-                </View>
-                <Text style={s.dim}>›</Text>
-              </Pressable>
-            )}
-          />
+        <TextInput
+          placeholder="Filter sets"
+          placeholderTextColor={C.dim}
+          value={setFilter}
+          onChangeText={setSetFilter}
+          style={[s.input, { marginTop: 0 }]}
+        />
+        <FlatList
+          data={shownSets}
+          keyExtractor={(x) => String(x.id)}
+          renderItem={({ item }) => (
+            <Pressable onPress={() => { setFilters((f) => ({ ...DEFAULT_FILTERS, sort: f.sort, foil: f.foil })); setSet(item); }} style={s.row}>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={s.name} numberOfLines={1}>{item.name}</Text>
+                <Text style={s.dim}>
+                  {item.abbr} · {item.released?.slice(0, 4)} · {item.cards} cards{item.owned ? ` · own ${item.owned}` : ""}
+                </Text>
+                {item.owned > 0 && <Bar value={item.owned / item.cards} />}
+              </View>
+              <Text style={s.dim}>›</Text>
+            </Pressable>
+          )}
+        />
       </View>
 
-      {open && <CardDetail card={open} prices={prices.get(open.pid)} onClose={() => setOpen(null)} />}
+      <FilterSheet
+        visible={sheet}
+        value={filters}
+        rarities={rarities}
+        isMagic={game === "mtg"}
+        hasMoves={moves.size > 0}
+        count={(f) => applyFilters(cards, prices, owned, moves, f).length}
+        onApply={(f) => { setFilters(f); setSheet(false); }}
+        onClose={() => setSheet(false)}
+      />
+      {open && <CardDetail card={open} prices={prices.get(open.pid)} onClose={() => { setOpen(null); refreshOwned(); }} />}
     </View>
   );
 }
 
-type SortKey = "number" | "high" | "low";
-const SORTS: [SortKey, string][] = [
-  ["number", "Number"],
-  ["high", "Price: high to low"],
-  ["low", "Price: low to high"],
-];
+function Change({ value }: { value: number }) {
+  return <Text style={{ fontSize: 11, fontWeight: "700", color: value > 0 ? C.good : C.bad }}>{percent(value)}</Text>;
+}
+
+function Bar({ value }: { value: number }) {
+  return (
+    <View style={s.bar}>
+      <View style={[s.barFill, { width: `${Math.min(100, Math.round(value * 100))}%` }]} />
+    </View>
+  );
+}
 
 const s = StyleSheet.create({
-  sortRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingBottom: 6, flexWrap: "wrap" },
-  sortChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 14, borderWidth: 1, borderColor: C.line },
-  sortText: { color: C.text, fontSize: 12 },
   page: { flex: 1, backgroundColor: C.bg },
   center: { alignItems: "center", justifyContent: "center" },
   chips: { flexDirection: "row", gap: 8, padding: 12, paddingBottom: 4 },
@@ -205,13 +271,24 @@ const s = StyleSheet.create({
   chipOn: { backgroundColor: C.accent, borderColor: C.accent },
   chipText: { color: C.text },
   input: { backgroundColor: C.card, color: C.text, borderRadius: 8, marginHorizontal: 12, marginVertical: 8, paddingHorizontal: 12, paddingVertical: 9 },
-  crumb: { flexDirection: "row", gap: 10, alignItems: "center", paddingHorizontal: 12, paddingBottom: 6 },
-  crumbTitle: { color: C.text, fontWeight: "600", flex: 1 },
+  setHead: { paddingHorizontal: 12, paddingBottom: 10, gap: 3 },
+  setTitle: { color: C.text, fontSize: 22, fontWeight: "700" },
+  tools: { flexDirection: "row", gap: 8, paddingHorizontal: 12, paddingBottom: 8, alignItems: "center" },
+  toolBtn: { flex: 1, height: 40, borderRadius: 10, borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },
+  toolOn: { borderColor: C.accent, backgroundColor: "rgba(79,140,255,0.15)" },
+  toolText: { color: C.text, fontSize: 13 },
+  seg: { flexDirection: "row", backgroundColor: C.card, borderRadius: 10, padding: 3, height: 40 },
+  segItem: { paddingHorizontal: 10, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  segOn: { backgroundColor: C.accent },
+  segText: { color: C.text, fontSize: 13 },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
-  img: { width: 40, aspectRatio: 63 / 88, borderRadius: 3, backgroundColor: C.line },
   name: { color: C.text, fontWeight: "600" },
   dim: { color: C.dim, fontSize: 12 },
   small: { color: C.dim, fontSize: 10 },
   price: { color: C.good, fontWeight: "700" },
+  tileName: { color: C.dim, fontSize: 11 },
+  tilePrice: { color: C.good, fontWeight: "700", fontSize: 13 },
   link: { color: C.accent, fontWeight: "600" },
+  bar: { height: 4, borderRadius: 2, backgroundColor: C.line, marginTop: 2 },
+  barFill: { height: 4, borderRadius: 2, backgroundColor: C.good },
 });
