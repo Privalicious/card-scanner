@@ -177,6 +177,15 @@ export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]
   return out.sort((a, b) => b.score - a.score || (b.card.released ?? "").localeCompare(a.card.released ?? ""));
 }
 
+/** Which parts of a card were read off it and agree with the card it was matched to. */
+export function readChecks(f: Features, card: Pick<CandidateCard, "norm" | "numKey" | "setAbbr">) {
+  return {
+    name: f.names.some((n) => nameScore(n, card.norm) >= 0.8),
+    number: f.numbers.some((x) => x.key === card.numKey),
+    set: !!card.setAbbr && f.setCodes.some((s) => s.toUpperCase() === card.setAbbr.toUpperCase()),
+  };
+}
+
 /**
  * The card's name is read clearly, even if the exact printing isn't known
  * (collector number too small to read, or several printings share it).

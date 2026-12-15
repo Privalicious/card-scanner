@@ -65,3 +65,10 @@ describe("Text outside the card guide", () => {
     expect(insideGuide(lines, 1920, 1080, "right", guide)).toHaveLength(2);
   });
 });
+
+import { readChecks } from "../match";
+test("readChecks says which parts of the card were read", () => {
+  const f = { names: ["moltres ex"], numbers: [{ key: "196" }], setCodes: ["DRI"] };
+  expect(readChecks(f, { norm: "team rockets moltres ex", numKey: "196", setAbbr: "DRI" })).toEqual({ name: false, number: true, set: true });
+  expect(readChecks({ ...f, names: ["team rockets moltres ex"] }, { norm: "team rockets moltres ex", numKey: "9", setAbbr: "SV10" })).toEqual({ name: true, number: false, set: false });
+});

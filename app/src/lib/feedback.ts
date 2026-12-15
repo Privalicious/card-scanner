@@ -61,6 +61,14 @@ export function scanFeedback(kind: "sure" | "check") {
   if (prefs.sound) beep(kind === "sure" ? sounds().scan : sounds().check);
 }
 
+/** A card worth $20 or more: a longer, heavier buzz on top of the usual feedback. */
+export function bigPullFeedback() {
+  if (!prefs.vibrate) return;
+  for (const ms of [180, 360]) {
+    setTimeout(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {}), ms);
+  }
+}
+
 /** Scanning stopped to ask which card it is. */
 export function askFeedback() {
   if (prefs.vibrate) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});

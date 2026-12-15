@@ -2,8 +2,8 @@ import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import * as Haptics from "expo-haptics";
 import { CardImage } from "../components/CardImage";
 import { Link, useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useRef, useState, type ComponentProps, type ComponentRef } from "react";
-import { AppState, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentRef } from "react";
+import { Animated, AppState, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput, usePhotoOutput } from "react-native-vision-camera";
 import { PhotoRecognizer, useTextRecognition, type Text as OcrText } from "react-native-vision-camera-ocr-plus";
@@ -14,10 +14,10 @@ import { CardFixer, type PendingScan } from "../components/CardFixer";
 import { ScanHistory } from "../components/ScanHistory";
 import { GRIDS, splitPockets } from "../lib/binder";
 import { CONDITIONS, money, pickFinish, priceOf, type Condition } from "../lib/cards";
-import { askFeedback, feedbackPrefs, loadFeedback, scanFeedback } from "../lib/feedback";
+import { askFeedback, bigPullFeedback, feedbackPrefs, loadFeedback, scanFeedback } from "../lib/feedback";
 import { addToCollection, getMeta, listBinders, setMeta, getPrices, logScans, printsInFamily, recordOwnedPrices, removeFromCollection, type CardRecord, type PriceData } from "../lib/db";
 import { LiveScanGate } from "../lib/liveGate";
-import type { Features, GameKey } from "../lib/match";
+import { readChecks, type Features, type GameKey } from "../lib/match";
 import { artMargin, cameraFingerprints, MIN_MARGIN, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
 import { matchLines, matchText, rawLines } from "../lib/scanner";
 import { insideGuide } from "../lib/ocrLayout";
@@ -39,6 +39,7 @@ const PATTERNS = [
   { key: "master ball", label: "Master Ball pattern" },
   { key: "energy", label: "Energy symbol pattern" },
 ];
+const BIG_PULL = 20; // dollars
 const ART_WAIT_READ_MS = 700; // number read too: a short look at the art, then trust the number
 
 interface Review {
@@ -82,7 +83,7 @@ export default function Scan() {
   const [undo, setUndo] = useState<{ label: string; run: () => void } | null>(null);
   const [saveBinder, setSaveBinder] = useState<string | null>(null);
   const [pickBinder, setPickBinder] = useState(false);
-  const [flash, setFlash] = useState<{ card: CardRecord; price: number | null; sure: boolean; key: number } | null>(null);
+  const [flash, setFlash] = useState<{ card: CardRecord; price: number | null; sure: boolean; key: number; big: boolean; checks: ReturnType<typeof readChecks> | null } | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showRawRef = useRef(false);
@@ -150,17 +151,22 @@ export default function Scan() {
     };
   }, []);
 
-  const add = useCallback(async (card: CardRecord, alternatives: CardRecord[], confident: boolean) => {
+  const add = useCallback(async (card: CardRecord, alternatives: CardRecord[], confident: boolean, features?: Features) => {
     const p = await toPending(card, alternatives, confident);
     setPending((xs) => [p, ...xs]);
     logScans([{ pid: card.pid, game: card.game, finish: p.finish, condition: p.condition }]).catch(() => {});
     scanFeedback(confident ? "sure" : "check");
     setStatus({ text: `Added ${card.name}`, tone: confident ? "good" : "warn" });
-    if (feedbackPrefs().flash) {
+    const price = priceOf(p.prices, p.finish);
+    // A big pull ($20 or more) always gets the moment, with what was read to back it up
+    const big = (price ?? 0) >= BIG_PULL;
+    if (big) bigPullFeedback();
+    if (feedbackPrefs().flash || big) {
       // Show the card big for a moment, so you can tell it's right without looking down
       if (flashTimer.current) clearTimeout(flashTimer.current);
-      setFlash({ card, price: priceOf(p.prices, p.finish), sure: confident, key: Date.now() });
-      flashTimer.current = setTimeout(() => setFlash(null), 1400);
+      const checks = features ? readChecks(features, card) : null;
+      setFlash({ card, price, sure: confident, key: Date.now(), big, checks });
+      flashTimer.current = setTimeout(() => setFlash(null), big ? 2600 : 1400);
     }
   }, [toPending]);
 
@@ -234,7 +240,7 @@ export default function Scan() {
           const exact = pick.sameArt.length === 1;
           setStatus({ text: `${card.name} · ${card.setAbbr}${exact ? "" : " (checking printing…)"}`, read: `${read} · art match` });
           if (gate.current.push(`a:${card.pid}`, true, Date.now(), exact ? 1 : 2, top.norm)) {
-            await add(card, pick.ranked.map((m) => m.item), exact);
+            await add(card, pick.ranked.map((m) => m.item), exact, features);
           }
           return;
         }
@@ -252,7 +258,7 @@ export default function Scan() {
           setStatus({ text: `${card.name} (checking printing…)`, read });
           if (gate.current.push(`n:${top.norm}`, true, now, 2, top.norm)) {
             artWait.current = null;
-            await add(card, pick.ranked.map((m) => m.item), false);
+            await add(card, pick.ranked.map((m) => m.item), false, features);
           }
           return;
         }
@@ -266,7 +272,7 @@ export default function Scan() {
         // Name and number both matched: one read is enough. Name only: wait for a second read.
         if (gate.current.push(key, true, Date.now(), confident ? 1 : 2, top.norm)) {
           // Name-only matches are added as the newest printing, marked to check
-          await add(top, best.map((b) => b.card), confident);
+          await add(top, best.map((b) => b.card), confident, features);
         }
         return;
       }
@@ -323,9 +329,9 @@ export default function Scan() {
 
   const pickFromReview = async (card: CardRecord) => {
     if (!review) return;
-    const options = review.options;
+    const { options, features } = review;
     setReview(null);
-    await add(card, options, true);
+    await add(card, options, true, features);
     // Cooldown and duplicate hold apply to hand-picked cards too
     gate.current.markAdded(card.norm);
   };
@@ -520,15 +526,7 @@ export default function Scan() {
           {showRaw && !!raw && (
             <Text style={s.rawText} numberOfLines={10}>{raw}</Text>
           )}
-          {flash && (
-            <View key={flash.key} style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]}>
-            <View style={s.flash}>
-              <CardImage card={flash.card} width={150} size="large" style={[s.flashImg, { borderColor: flash.sure ? C.good : C.warn }]} />
-              <Text style={s.flashName} numberOfLines={1}>{flash.card.name}</Text>
-              <Text style={s.flashPrice}>{money(flash.price)}{flash.sure ? "" : " · check printing"}</Text>
-            </View>
-            </View>
-          )}
+          {flash && <ScanFlash key={flash.key} flash={flash} />}
         </View>
         )}
 
@@ -707,6 +705,9 @@ const s = themed(() => StyleSheet.create({
   pocketGuide: { flex: 1, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.45)" },
   shutter: { marginTop: 12, width: 68, height: 68, borderRadius: 34, borderWidth: 4, borderColor: "white", alignItems: "center", justifyContent: "center" },
   shutterInner: { width: 52, height: 52, borderRadius: 26, backgroundColor: "white" },
+  bigTag: { color: "#1a1206", fontWeight: "900", fontSize: 12, letterSpacing: 2, backgroundColor: "#ffd257", paddingHorizontal: 10, paddingVertical: 2, borderRadius: 999, overflow: "hidden" },
+  checks: { flexDirection: "row", gap: 10, marginTop: 2 },
+  check: { fontSize: 12, fontWeight: "700" },
   flash: { alignItems: "center", backgroundColor: C.overlay, padding: 12, borderRadius: 16, gap: 4, maxWidth: "80%" },
   flashImg: { borderRadius: 10, borderWidth: 3 },
   flashName: { color: C.text, fontWeight: "700", fontSize: 16 },
@@ -732,3 +733,42 @@ const s = themed(() => StyleSheet.create({
   opt: { flexDirection: "row", alignItems: "center", gap: 10, padding: 8, borderRadius: Math.min(L.radius, 16), backgroundColor: C.card },
   optImg: { width: 40, aspectRatio: 63 / 88, borderRadius: 3, backgroundColor: C.line },
 }));
+
+/** The card just scanned, shown big for a moment. A big pull ($20+) gets a gold burst and the parts of the card that were read. */
+function ScanFlash({ flash }: { flash: { card: CardRecord; price: number | null; sure: boolean; big: boolean; checks: ReturnType<typeof readChecks> | null } }) {
+  const pop = useRef(new Animated.Value(flash.big ? 0.6 : 1)).current;
+  const glow = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!flash.big) return;
+    Animated.spring(pop, { toValue: 1, friction: 4, tension: 120, useNativeDriver: true }).start();
+    Animated.loop(Animated.sequence([
+      Animated.timing(glow, { toValue: 1, duration: 450, useNativeDriver: true }),
+      Animated.timing(glow, { toValue: 0, duration: 450, useNativeDriver: true }),
+    ])).start();
+  }, [flash.big, pop, glow]);
+  const gold = "#ffd257";
+  return (
+    <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]} pointerEvents="none">
+      {flash.big && (
+        <Animated.View style={{ position: "absolute", width: 300, height: 300, borderRadius: 150, backgroundColor: gold,
+          opacity: glow.interpolate({ inputRange: [0, 1], outputRange: [0.12, 0.32] }), transform: [{ scale: glow.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.08] }) }] }} />
+      )}
+      <Animated.View style={[s.flash, flash.big && { borderWidth: 2, borderColor: gold }, { transform: [{ scale: pop }] }]}>
+        {flash.big && <Text style={s.bigTag}>BIG PULL</Text>}
+        <CardImage card={flash.card} width={flash.big ? 170 : 150} size="large"
+          style={[s.flashImg, { borderColor: flash.big ? gold : flash.sure ? C.good : C.warn }]} />
+        <Text style={s.flashName} numberOfLines={1}>{flash.card.name}</Text>
+        <Text style={[s.flashPrice, flash.big && { color: gold }]}>{money(flash.price)}{flash.sure ? "" : " · check printing"}</Text>
+        {flash.big && flash.checks && (
+          <View style={s.checks}>
+            {(["name", "number", "set"] as const).map((k) => (
+              <Text key={k} style={[s.check, { color: flash.checks![k] ? C.good : C.dim }]}>
+                {flash.checks![k] ? "✓" : "–"} {k === "name" ? "Name" : k === "number" ? "Number" : "Set"}
+              </Text>
+            ))}
+          </View>
+        )}
+      </Animated.View>
+    </View>
+  );
+}
