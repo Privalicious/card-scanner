@@ -21,6 +21,7 @@ export default function Browse() {
   const [query, setQuery] = useState("");
   const [setFilter, setSetFilter] = useState("");
   const [open, setOpen] = useState<CardRecord | null>(null);
+  const [sort, setSort] = useState<SortKey>("number");
 
   useFocusEffect(
     useCallback(() => {
@@ -75,6 +76,22 @@ export default function Browse() {
 
   const searching = normalize(query).length >= 2;
 
+  // Cards come in collector-number (set) or relevance (search) order; price sorts reorder them
+  const shownCards = useMemo(() => {
+    if (sort === "number") return cards;
+    const price = (c: CardRecord) => {
+      const p = prices.get(c.pid);
+      return priceOf(p, pickFinish(p, false));
+    };
+    const dir = sort === "high" ? -1 : 1;
+    // Cards with no price always go last
+    return [...cards].sort((a, b) => {
+      const pa = price(a), pb = price(b);
+      if (pa == null || pb == null) return pa == null ? (pb == null ? 0 : 1) : -1;
+      return (pa - pb) * dir;
+    });
+  }, [cards, prices, sort]);
+
   if (!games.length) {
     return (
       <View style={[s.page, s.center]}>
@@ -109,8 +126,16 @@ export default function Browse() {
               <Text style={s.crumbTitle} numberOfLines={1}>{set.name}</Text>
             </Pressable>
           )}
+          <View style={s.sortRow}>
+            <Text style={s.dim}>Sort</Text>
+            {SORTS.map(([key, label]) => (
+              <Pressable key={key} onPress={() => setSort(key)} style={[s.sortChip, sort === key && s.chipOn]}>
+                <Text style={s.sortText}>{searching && key === "number" ? "Best match" : label}</Text>
+              </Pressable>
+            ))}
+          </View>
           <FlatList
-            data={cards}
+            data={shownCards}
             keyExtractor={(c) => String(c.pid)}
             initialNumToRender={20}
             ListEmptyComponent={<Text style={[s.dim, { padding: 20, textAlign: "center" }]}>{searching ? "No cards found" : "Loading…"}</Text>}
@@ -162,7 +187,17 @@ export default function Browse() {
   );
 }
 
+type SortKey = "number" | "high" | "low";
+const SORTS: [SortKey, string][] = [
+  ["number", "Number"],
+  ["high", "Price: high to low"],
+  ["low", "Price: low to high"],
+];
+
 const s = StyleSheet.create({
+  sortRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingBottom: 6, flexWrap: "wrap" },
+  sortChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 14, borderWidth: 1, borderColor: C.line },
+  sortText: { color: C.text, fontSize: 12 },
   page: { flex: 1, backgroundColor: C.bg },
   center: { alignItems: "center", justifyContent: "center" },
   chips: { flexDirection: "row", gap: 8, padding: 12, paddingBottom: 4 },

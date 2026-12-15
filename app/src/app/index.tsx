@@ -1,23 +1,26 @@
 import * as Haptics from "expo-haptics";
 import { CardImage } from "../components/CardImage";
 import { Link, useFocusEffect } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type ComponentRef } from "react";
 import { AppState, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput } from "react-native-vision-camera";
 import { useTextRecognition, type Text as OcrText } from "react-native-vision-camera-ocr-plus";
-import { scheduleOnRN } from "react-native-worklets";
+import { createSynchronizable, scheduleOnRN } from "react-native-worklets";
 import { CardFixer, type PendingScan } from "../components/CardFixer";
 import { CONDITIONS, money, pickFinish, priceOf, type Condition } from "../lib/cards";
-import { addToCollection, getMeta, getPrices, type CardRecord } from "../lib/db";
+import { addToCollection, getMeta, getPrices, printsInFamily, type CardRecord } from "../lib/db";
 import { LiveScanGate } from "../lib/liveGate";
 import type { Features, GameKey } from "../lib/match";
+import { cameraFingerprints, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
 import { matchText } from "../lib/scanner";
 import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
 import { C } from "../lib/theme";
 
 /** How long a card must read the same uncertain way before scanning stops to ask. */
 const ASK_AFTER_MS = 900;
+/** How long a rune waits for an art check before falling back to the name alone. */
+const ART_WAIT_MS = 1500;
 
 interface Review {
   options: CardRecord[];
@@ -54,6 +57,15 @@ export default function Scan() {
   const busy = useRef(false);
   const halted = useRef(false); // true while waiting for the user
   const unsure = useRef<{ key: string; since: number } | null>(null);
+  // Art check for cards whose printings share their text (Riftbound runes):
+  // the frame worklet grabs a thumbnail of the guide when `printReq` holds the guide's position
+  const printReq = useMemo(() => createSynchronizable<string>(""), []);
+  const guideRect = useRef<GuideRect | null>(null);
+  const rootRef = useRef<ComponentRef<typeof View>>(null);
+  const guideRef = useRef<ComponentRef<typeof View>>(null);
+  const thumbs = useRef<{ data: number[]; at: number } | null>(null);
+  const artWait = useRef<{ norm: string; since: number } | null>(null);
+  const printRefs = useRef(new Map<string, PrintRef<CardRecord>[]>());
   const settings = useRef({ foil, condition, active });
   settings.current = { foil, condition, active };
   halted.current = paused || !!review || !!fixing;
@@ -100,6 +112,35 @@ export default function Scan() {
     setStatus({ text: `Added ${card.name}`, tone: confident ? "good" : "warn" });
   }, [toPending]);
 
+  const measureGuide = useCallback(() => {
+    const root = rootRef.current, guide = guideRef.current;
+    if (!root || !guide) return;
+    root.measureInWindow((rx, ry, viewW, viewH) => {
+      guide.measureInWindow((gx, gy, width, height) => {
+        if (width > 0 && viewW > 0) guideRect.current = { x: gx - rx, y: gy - ry, width, height, viewW, viewH };
+      });
+    });
+  }, []);
+
+  const onThumbs = useCallback((data: number[]) => {
+    thumbs.current = { data, at: Date.now() };
+  }, []);
+
+  /** Closest print by art among the printings in this card's family, if a fresh thumbnail is in. */
+  const checkArt = useCallback(async (top: CardRecord) => {
+    if (guideRect.current) printReq.setBlocking(JSON.stringify(guideRect.current)); // ask for the next frame's thumbnail
+    const t = thumbs.current;
+    if (!t || Date.now() - t.at > 800) return null;
+    let refs = printRefs.current.get(top.norm);
+    if (!refs) {
+      const rows = await printsInFamily(top.game, top.norm);
+      refs = rows.map((r) => ({ item: r, fp: normalizeFp(JSON.parse(r.fp) as number[]) }));
+      printRefs.current.set(top.norm, refs);
+    }
+    if (!refs.length) return null;
+    return pickPrint(cameraFingerprints(t.data), refs);
+  }, [printReq]);
+
   // Runs on the JS thread for recognized frames; frames that arrive while busy or halted are dropped.
   const onText = useCallback(async (text: OcrText) => {
     if (busy.current || halted.current) return;
@@ -122,6 +163,40 @@ export default function Scan() {
       const { best, confident, nameConfident, features } = result;
       const top = best[0].card;
       const read = describeRead(features);
+
+      if (!confident && nameConfident && needsPrint(top.game, top.name)) {
+        unsure.current = null;
+        const pick = await checkArt(top);
+        if (halted.current) return;
+        if (pick?.best && pick.confident) {
+          artWait.current = null;
+          // Same art reprinted in several sets: take the newest, and only call it exact if there's one
+          const card = [...pick.sameArt].sort((a, b) => (b.released ?? "").localeCompare(a.released ?? ""))[0];
+          const exact = pick.sameArt.length === 1;
+          setStatus({ text: `${card.name} · ${card.setAbbr}${exact ? "" : " (checking printing…)"}`, read: `${read} · art match` });
+          if (gate.current.push(`a:${card.pid}`, true, Date.now(), exact ? 1 : 2, top.norm)) {
+            await add(card, pick.ranked.map((m) => m.item), exact);
+          }
+          return;
+        }
+        const now = Date.now();
+        if (!artWait.current || artWait.current.norm !== top.norm) artWait.current = { norm: top.norm, since: now };
+        if (now - artWait.current.since < ART_WAIT_MS) {
+          setStatus({ text: `${top.name} (checking art…)`, read });
+          gate.current.push(`w:${top.norm}`, false);
+          return;
+        }
+        // Art unclear: add the closest-looking print, marked to check
+        if (pick?.best) {
+          const card = pick.best;
+          setStatus({ text: `${card.name} (checking printing…)`, read });
+          if (gate.current.push(`n:${top.norm}`, true, now, 2, top.norm)) {
+            artWait.current = null;
+            await add(card, pick.ranked.map((m) => m.item), false);
+          }
+          return;
+        }
+      }
 
       if (confident || nameConfident) {
         unsure.current = null;
@@ -151,7 +226,7 @@ export default function Scan() {
     } finally {
       busy.current = false;
     }
-  }, [add]);
+  }, [add, checkArt]);
 
   const { scanText } = useTextRecognition({ language: "latin", frameSkipThreshold: 2, useLightweightMode: true });
   const frameOutput = useFrameOutput({
@@ -164,6 +239,17 @@ export default function Scan() {
       "worklet";
       const result = scanText(frame);
       scheduleOnRN(onText, result);
+      const req = printReq.getDirty();
+      if (req !== "" && frame.hasPixelBuffer) {
+        printReq.setBlocking("");
+        try {
+          const guide = JSON.parse(req) as GuideRect;
+          const px = new Uint8Array(frame.getPixelBuffer());
+          scheduleOnRN(onThumbs, sampleThumbs(px, frame.width, frame.height, frame.bytesPerRow, frame.orientation as Orientation, frame.isMirrored, guide));
+        } catch {
+          // No pixels this frame; the next request will try again
+        }
+      }
       frame.dispose();
     },
   });
@@ -217,7 +303,7 @@ export default function Scan() {
   const live = focused && appActive && !paused && !fixing && !review && hasData === true;
 
   return (
-    <View style={[s.fill, { backgroundColor: "black" }]}>
+    <View ref={rootRef} style={[s.fill, { backgroundColor: "black" }]} onLayout={measureGuide}>
       {device && (
         <Camera
           style={StyleSheet.absoluteFill}
@@ -262,7 +348,7 @@ export default function Scan() {
 
         {/* Card guide and live status */}
         <View style={s.guideWrap} pointerEvents="none">
-          <View style={[s.guide, status?.tone === "good" && { borderColor: C.good }, status?.tone === "warn" && { borderColor: C.warn }]} />
+          <View ref={guideRef} onLayout={measureGuide} style={[s.guide, status?.tone === "good" && { borderColor: C.good }, status?.tone === "warn" && { borderColor: C.warn }]} />
           <View style={s.statusBox}>
             <Text style={s.statusText} numberOfLines={1}>
               {paused ? "Paused" : review ? "Waiting for you" : status?.text ?? "Hold a card in the frame"}

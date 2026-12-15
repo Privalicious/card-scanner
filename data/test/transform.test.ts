@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isSingle, toCardRow, toPriceEntries } from "../src/build.ts";
+import { isSingle, releaseDatesOf, toCardRow, toPriceEntries } from "../src/build.ts";
 
 const card = {
   productId: 652771,
@@ -35,4 +35,17 @@ test("prices keep low and market per finish, rounded, for kept cards only", () =
     new Set([652771]),
   );
   assert.deepEqual(out, { "652771": { Normal: [0.1, 0.26], Foil: [1.5, null] } });
+});
+
+test("sets without a real release date borrow the previous set's date", () => {
+  const m = releaseDatesOf([
+    { groupId: 10, publishedOn: "2004-05-01T00:00:00" },
+    { groupId: 12, publishedOn: "2026-12-14T20:00:06.3472249Z" },
+    { groupId: 20, publishedOn: "2010-02-01T00:00:00" },
+    { groupId: 5, publishedOn: "2026-12-14T20:00:06.3472249Z" },
+  ]);
+  assert.equal(m.get(10), "2004-05-01");
+  assert.equal(m.get(12), "2004-05-01");
+  assert.equal(m.get(20), "2010-02-01");
+  assert.equal(m.get(5), "2004-05-01");
 });

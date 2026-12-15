@@ -1,5 +1,5 @@
 import { ungzip } from "pako";
-import { getDb, getMeta, setMeta } from "./db";
+import { getDb, getMeta, replacePrints, setMeta } from "./db";
 import type { GameKey } from "./match";
 import { catalogNorm, numberKey } from "./text";
 
@@ -17,7 +17,7 @@ interface FileInfo { file: string; bytes: number; sha: string }
 interface Manifest {
   generatedAt: string;
   pricesAsOf: string;
-  games: Record<GameKey, { name: string; cards: number; catalog: FileInfo; prices: FileInfo }>;
+  games: Record<GameKey, { name: string; cards: number; catalog: FileInfo; prices: FileInfo; prints?: FileInfo & { count: number } }>;
 }
 
 export type Progress = (msg: string) => void;
@@ -69,6 +69,15 @@ export async function sync(onProgress: Progress = () => {}, force = false): Prom
       onProgress(`Downloading ${label} prices…`);
       await importPrices(await fetchGz(info.prices.file), manifest.pricesAsOf);
       await setMeta(`prices:${game}`, info.prices.sha);
+    }
+    if (info.prints && (force || (await getMeta(`prints:${game}`)) !== info.prints.sha)) {
+      onProgress(`Downloading ${label} card art fingerprints…`);
+      const res = await fetch(`${DATA_BASE}/${info.prints.file}`);
+      if (res.ok) {
+        const file = (await res.json()) as { prints: Record<string, number[]> };
+        await replacePrints(file.prints);
+        await setMeta(`prints:${game}`, info.prints.sha);
+      }
     }
   }
   await setMeta("pricesAsOf", manifest.pricesAsOf);

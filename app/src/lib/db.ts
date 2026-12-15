@@ -35,6 +35,10 @@ const MIGRATIONS = [
     PRIMARY KEY (pid, finish, day)
   );
   `,
+  // Art fingerprints for printings that share their text (Riftbound runes)
+  `
+  CREATE TABLE prints (pid INTEGER PRIMARY KEY, fp TEXT NOT NULL);
+  `,
 ];
 
 async function open() {
@@ -267,4 +271,30 @@ export async function cardsInSet(setId: number): Promise<CardRecord[]> {
     return m ? Number(m[0]) : Number.MAX_SAFE_INTEGER;
   };
   return rows.sort((a, b) => n(a.number) - n(b.number) || a.number.localeCompare(b.number) || a.name.localeCompare(b.name));
+}
+
+/** Art fingerprints of every printing in the same name family as `norm` (e.g. all "fury rune" prints). */
+export async function printsInFamily(game: GameKey, norm: string): Promise<(CardRecord & { fp: string })[]> {
+  const db = await getDb();
+  const family = norm.split(" ").slice(0, 2).join(" ");
+  return db.getAllAsync<CardRecord & { fp: string }>(
+    `${CARD_SELECT.replace("SELECT", "SELECT p.fp,")} JOIN prints p ON p.pid = c.pid
+     WHERE c.game = ? AND (c.norm = ? OR c.norm LIKE ?)`,
+    game, family, `${family} %`,
+  );
+}
+
+export async function replacePrints(prints: Record<string, number[]>) {
+  const db = await getDb();
+  const entries = Object.entries(prints);
+  await db.withTransactionAsync(async () => {
+    await db.runAsync("DELETE FROM prints");
+    for (let i = 0; i < entries.length; i += 200) {
+      const chunk = entries.slice(i, i + 200);
+      await db.runAsync(
+        `INSERT OR REPLACE INTO prints (pid, fp) VALUES ${chunk.map(() => "(?,?)").join(",")}`,
+        chunk.flatMap(([pid, fp]) => [Number(pid), JSON.stringify(fp)]),
+      );
+    }
+  });
 }

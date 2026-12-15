@@ -14,6 +14,7 @@ import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { fingerprintJpeg, needsPrint } from "./prints.ts";
 
 const USER_AGENT = "card-scanner-data/0.1";
 const TCGCSV = "https://tcgcsv.com/tcgplayer";
@@ -170,6 +171,22 @@ async function loadScryfallMap(): Promise<Map<number, string>> {
   return map;
 }
 
+// ---- print fingerprints ----
+
+/** Fingerprints of TCGplayer's product images, for telling apart printings with identical text. */
+async function buildPrints(pids: number[]): Promise<Record<string, number[]>> {
+  const out: Record<string, number[]> = {};
+  await pool(pids, 4, async (pid) => {
+    try {
+      const res = await fetchWithRetry(`https://tcgplayer-cdn.tcgplayer.com/product/${pid}_in_1000x1000.jpg`);
+      out[pid] = fingerprintJpeg(new Uint8Array(await res.arrayBuffer()));
+    } catch (e) {
+      log(`print ${pid}: ${(e as Error).message}`);
+    }
+  });
+  return out;
+}
+
 // ---- main ----
 
 function log(msg: string) {
@@ -178,6 +195,28 @@ function log(msg: string) {
 
 function sha(buf: Buffer) {
   return createHash("sha256").update(buf).digest("hex").slice(0, 16);
+}
+
+/**
+ * Release day per set. Some older sets and promo groups carry no real date:
+ * TCGplayer fills in the time the file was made (e.g. 2026-12-14T20:00:06Z)
+ * instead of a midnight date. Those get the date of the set listed just
+ * before them on TCGplayer (group ids rise roughly in release order), so they
+ * sort among their own era instead of at the top as "new".
+ */
+export function releaseDatesOf(groups: { groupId: number; publishedOn?: string }[]): Map<number, string> {
+  const real = (p?: string) => !!p && /T00:00:00(\.0+)?$/.test(p);
+  const dated = groups.filter((g) => real(g.publishedOn)).sort((a, b) => a.groupId - b.groupId);
+  const out = new Map<number, string>();
+  for (const g of groups) {
+    if (real(g.publishedOn)) {
+      out.set(g.groupId, g.publishedOn!.slice(0, 10));
+      continue;
+    }
+    const before = dated.filter((d) => d.groupId < g.groupId).at(-1) ?? dated[0];
+    out.set(g.groupId, before ? before.publishedOn!.slice(0, 10) : (g.publishedOn ?? "").slice(0, 10));
+  }
+  return out;
 }
 
 async function buildGame(game: GameKey, opts: { maxGroups?: number; scryfall?: Map<number, string> }) {
@@ -194,13 +233,14 @@ async function buildGame(game: GameKey, opts: { maxGroups?: number; scryfall?: M
     return { g, products: products.results, prices: prices.results };
   });
 
+  const releaseDates = releaseDatesOf(groups);
   const sets: SetRow[] = [];
   const cards: CardRow[] = [];
   const prices: Record<string, PriceEntry> = {};
   for (const { g, products, prices: pr } of perGroup) {
     const singles = products.filter(isSingle);
     if (!singles.length) continue;
-    sets.push([g.groupId, g.abbreviation, g.name, (g.publishedOn ?? "").slice(0, 10)]);
+    sets.push([g.groupId, g.abbreviation, g.name, releaseDates.get(g.groupId) ?? ""]);
     const ids = new Set<number>();
     for (const p of singles) {
       cards.push(toCardRow(p, opts.scryfall));
@@ -237,12 +277,21 @@ async function main() {
     const priceGz = gzipSync(JSON.stringify(priceFile), { level: 9 });
     await writeFile(join(outDir, `${game}-catalog.json.gz`), catGz);
     await writeFile(join(outDir, `${game}-prices.json.gz`), priceGz);
-    (manifest.games as any)[game] = {
+    const entry: Record<string, unknown> = {
       name: GAMES[game].name,
       cards: cards.length,
       catalog: { file: `${game}-catalog.json.gz`, bytes: catGz.length, sha: sha(catGz) },
       prices: { file: `${game}-prices.json.gz`, bytes: priceGz.length, sha: sha(priceGz) },
     };
+    const printCards = cards.filter((c) => needsPrint(game, c[1]));
+    if (printCards.length) {
+      const prints = await buildPrints(printCards.map((c) => c[0]));
+      const buf = Buffer.from(JSON.stringify({ game, generatedAt, grid: [6, 8], prints }));
+      await writeFile(join(outDir, `${game}-prints.json`), buf);
+      entry.prints = { file: `${game}-prints.json`, bytes: buf.length, sha: sha(buf), count: Object.keys(prints).length };
+      log(`${game}: ${Object.keys(prints).length} print fingerprints`);
+    }
+    (manifest.games as any)[game] = entry;
     log(`${game}: catalog ${(catGz.length / 1024).toFixed(0)} KB, prices ${(priceGz.length / 1024).toFixed(0)} KB`);
   }
   await writeFile(join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2));
