@@ -24,11 +24,17 @@ export interface CandidateCard {
   numKey: string;
   number: string;
   setAbbr: string;
+  /** Set release date (YYYY-MM-DD); breaks ties toward the newest printing. */
+  released?: string | null;
 }
 
 export interface Scored<C extends CandidateCard = CandidateCard> {
   card: C;
   score: number;
+  /** How well the name alone matched, 0..1 */
+  name: number;
+  /** The text read off the card that gave that name match */
+  read: string;
 }
 
 const NUM_FRACTION = /\b([A-Z]{0,4}\d{1,4}[a-z*★]?)\s*\/\s*([A-Z]{0,4}\d{1,4})\b/g;
@@ -98,7 +104,11 @@ export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]
   const out: Scored<C>[] = [];
   for (const card of cards) {
     let name = 0;
-    for (const n of f.names) name = Math.max(name, nameScore(n, card.norm));
+    let read = "";
+    for (const n of f.names) {
+      const sc = nameScore(n, card.norm);
+      if (sc > name) [name, read] = [sc, n];
+    }
 
     let num = 0;
     for (const x of f.numbers) {
@@ -112,12 +122,29 @@ export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]
     const set = f.setCodes.some((s) => s.toUpperCase() === card.setAbbr.toUpperCase()) ? 1 : 0;
 
     const score = name * 0.62 + num * 0.3 + set * 0.08;
-    out.push({ card, score });
+    out.push({ card, score, name, read });
   }
-  return out.sort((a, b) => b.score - a.score);
+  return out.sort((a, b) => b.score - a.score || (b.card.released ?? "").localeCompare(a.card.released ?? ""));
 }
 
-/** A match is trusted when the name reads well and it clearly beats the runner-up. */
+/**
+ * The card's name is read clearly, even if the exact printing isn't known
+ * (collector number too small to read, or several printings share it).
+ * Live scanning adds such cards as the newest printing, marked for checking.
+ */
+export function isNameConfident(scored: Scored[]): boolean {
+  if (!scored.length) return false;
+  const [a] = scored;
+  if (a.name < 0.86) return false;
+  // Cards whose name starts the same way as the top pick ("Pikachu", "Pikachu V") are
+  // the same card family as far as the camera can tell; only a different name is a rival.
+  const k = a.read.split(" ").length;
+  const head = (c: CandidateCard) => c.norm.split(" ").slice(0, k).join(" ");
+  const rival = scored.find((x) => head(x.card) !== head(a.card));
+  return !rival || a.name - rival.name >= 0.08;
+}
+
+/** The exact printing is trusted: the name reads well and it clearly beats the runner-up. */
 export function isConfident(scored: Scored[]): boolean {
   if (!scored.length) return false;
   const [a, b] = scored;
@@ -128,6 +155,10 @@ export function isConfident(scored: Scored[]): boolean {
 /** What to fetch from the card database for a set of features. */
 export function lookupKeys(f: Features): { numKeys: string[]; prefixes: string[] } {
   const prefixes = new Set<string>();
-  for (const n of f.names.slice(0, 3)) if (n.length >= 3) prefixes.add(n.slice(0, 3));
+  for (const n of f.names.slice(0, 3)) {
+    if (n.length < 3) continue;
+    prefixes.add(n); // the full name read: finds that card and its variants even in crowded prefixes
+    prefixes.add(n.slice(0, 3)); // the first letters: survives a misread later in the name
+  }
   return { numKeys: [...new Set(f.numbers.map((x) => x.key))], prefixes: [...prefixes] };
 }

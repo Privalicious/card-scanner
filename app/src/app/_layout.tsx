@@ -22,6 +22,7 @@ export default function Layout() {
         }}
       >
         <Tabs.Screen name="index" options={{ title: "Scan", headerShown: false, tabBarIcon: icon("◉") }} />
+        <Tabs.Screen name="browse" options={{ title: "Browse", tabBarIcon: icon("⌕") }} />
         <Tabs.Screen name="collection" options={{ title: "Collection", tabBarIcon: icon("▤") }} />
         <Tabs.Screen name="settings" options={{ title: "Card data", tabBarIcon: icon("⟳") }} />
       </Tabs>

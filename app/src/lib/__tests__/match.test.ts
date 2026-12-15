@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { extractFeatures, isConfident, lookupKeys, scoreCandidates, type CandidateCard, type GameKey } from "../match";
+import { extractFeatures, isConfident, isNameConfident, lookupKeys, scoreCandidates, type CandidateCard, type GameKey } from "../match";
 import { catalogNorm, numberKey } from "../text";
 
 const card = (pid: number, name: string, number: string, setAbbr: string, game: GameKey = "pokemon"): CandidateCard => ({
@@ -110,7 +110,8 @@ const haveCatalogs = games.every((g) => existsSync(`${CAT}/${g}.json.gz`));
         const { numKeys, prefixes } = lookupKeys(f);
         const cands = new Map<number, CandidateCard>();
         for (const k of numKeys) for (const c of byNum.get(k) ?? []) cands.set(c.pid, c);
-        for (const p of prefixes) for (const c of byPrefix.get(p) ?? []) cands.set(c.pid, c);
+        for (const p of prefixes)
+          for (const c of byPrefix.get(p.slice(0, 3)) ?? []) if (c.norm.startsWith(p)) cands.set(c.pid, c);
         const s = scoreCandidates(f, [...cands.values()]);
         const top = s[0]?.card;
         if (top?.pid === target.pid) right++;
@@ -122,6 +123,32 @@ const haveCatalogs = games.every((g) => existsSync(`${CAT}/${g}.json.gz`));
       console.log(`${game}: exact ${right}/${N}, same name+number (other variant) ${sameName}, confidently wrong ${confidentWrong}`);
       expect(rate).toBeGreaterThan(0.85);
       expect(confidentWrong / N).toBeLessThan(0.05);
+    });
+
+    it(`adds the right card name for ${game} scans when the number can't be read`, () => {
+      const cat = JSON.parse(gunzipSync(readFileSync(`${CAT}/${game}.json.gz`)).toString());
+      const sets = new Map<number, [string, string]>(cat.sets.map((s: any[]) => [s[0], [s[1], s[3]]]));
+      const all: CandidateCard[] = cat.cards.map((r: any[]) => ({
+        ...card(r[0], r[1], r[3], sets.get(r[2])?.[0] ?? "", game),
+        released: sets.get(r[2])?.[1],
+      }));
+      let added = 0, wrongName = 0;
+      const N = 300;
+      for (let i = 0; i < N; i++) {
+        const target = all[Math.floor(rand() * all.length)];
+        const f = extractFeatures([{ text: typo(target.norm), y: 0.05, h: 0.045 }, { text: "Some rules text here", y: 0.7 }]);
+        const { prefixes } = lookupKeys(f);
+        const cands = all.filter((c) => prefixes.some((p) => c.norm.startsWith(p)));
+        const s = scoreCandidates(f, cands);
+        if (isNameConfident(s)) {
+          added++;
+          if (s[0].card.norm !== target.norm) wrongName++;
+        }
+      }
+      // eslint-disable-next-line no-console
+      console.log(`${game} name-only: added ${added}/${N}, wrong name ${wrongName}`);
+      expect(added / N).toBeGreaterThan(0.6);
+      expect(wrongName / Math.max(1, added)).toBeLessThan(0.03);
     });
   }
 });

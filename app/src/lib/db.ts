@@ -69,29 +69,42 @@ export interface CardRecord extends CandidateCard {
 
 const CARD_SELECT = `
   SELECT c.pid, c.game, c.name, c.norm, c.number, c.num_key AS numKey, c.rarity, c.scry,
-         s.abbr AS setAbbr, s.name AS setName
+         s.abbr AS setAbbr, s.name AS setName, s.released
   FROM cards c LEFT JOIN sets s ON s.id = c.set_id`;
 
-/** Cards sharing a collector number or a 3-letter name prefix with what was read. */
+/**
+ * Cards sharing a collector number or a name with what was read. Exact names
+ * and numbers are fetched first; short (3-letter) prefixes, which can match
+ * thousands of cards, only fill in up to a limit.
+ */
 export async function findCandidates(games: GameKey[], numKeys: string[], prefixes: string[]): Promise<CardRecord[]> {
   if (!games.length || (!numKeys.length && !prefixes.length)) return [];
   const db = await getDb();
   const g = games.map(() => "?").join(",");
-  const clauses: string[] = [];
-  const params: (string | number)[] = [...games];
-  if (numKeys.length) {
-    clauses.push(`c.num_key IN (${numKeys.map(() => "?").join(",")})`);
-    params.push(...numKeys);
-  }
-  for (const p of prefixes) {
-    // Range scan on the norm index; equivalent to LIKE 'abc%'
-    clauses.push("(c.norm >= ? AND c.norm < ?)");
-    params.push(p, p.slice(0, -1) + String.fromCharCode(p.charCodeAt(p.length - 1) + 1));
-  }
-  return db.getAllAsync<CardRecord>(
-    `${CARD_SELECT} WHERE c.game IN (${g}) AND (${clauses.join(" OR ")}) LIMIT 3000`,
-    params,
-  );
+  const range = (p: string) => [p, p.slice(0, -1) + String.fromCharCode(p.charCodeAt(p.length - 1) + 1)];
+
+  const query = async (keys: string[], prefs: string[], limit: number) => {
+    const clauses: string[] = [];
+    const params: (string | number)[] = [...games];
+    if (keys.length) {
+      clauses.push(`c.num_key IN (${keys.map(() => "?").join(",")})`);
+      params.push(...keys);
+    }
+    for (const p of prefs) {
+      clauses.push("(c.norm >= ? AND c.norm < ?)"); // index range scan, like LIKE 'p%'
+      params.push(...range(p));
+    }
+    if (!clauses.length) return [];
+    return db.getAllAsync<CardRecord>(
+      `${CARD_SELECT} WHERE c.game IN (${g}) AND (${clauses.join(" OR ")}) LIMIT ${limit}`,
+      params,
+    );
+  };
+
+  const precise = await query(numKeys, prefixes.filter((p) => p.length > 3), 4000);
+  const loose = await query([], prefixes.filter((p) => p.length <= 3), 1500);
+  const seen = new Set(precise.map((c) => c.pid));
+  return [...precise, ...loose.filter((c) => !seen.has(c.pid))];
 }
 
 export async function getCard(pid: number): Promise<CardRecord | null> {
@@ -190,4 +203,35 @@ export async function updateCollectionItem(id: number, patch: Partial<Pick<Colle
 export async function removeCollectionItem(id: number) {
   const db = await getDb();
   await db.runAsync("DELETE FROM collection WHERE id = ?", id);
+}
+
+export interface SetSummary {
+  id: number;
+  game: GameKey;
+  abbr: string;
+  name: string;
+  released: string;
+  cards: number;
+}
+
+/** Every set of a game that has singles, newest first, with its card count. */
+export async function listSets(game: GameKey): Promise<SetSummary[]> {
+  const db = await getDb();
+  return db.getAllAsync<SetSummary>(
+    `SELECT s.id, s.game, s.abbr, s.name, s.released, COUNT(c.pid) AS cards
+     FROM sets s JOIN cards c ON c.set_id = s.id
+     WHERE s.game = ? GROUP BY s.id ORDER BY s.released DESC, s.name`,
+    game,
+  );
+}
+
+/** Cards in a set, in collector-number order. */
+export async function cardsInSet(setId: number): Promise<CardRecord[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<CardRecord>(`${CARD_SELECT} WHERE c.set_id = ?`, setId);
+  const n = (x: string) => {
+    const m = x.match(/\d+/);
+    return m ? Number(m[0]) : Number.MAX_SAFE_INTEGER;
+  };
+  return rows.sort((a, b) => n(a.number) - n(b.number) || a.number.localeCompare(b.number) || a.name.localeCompare(b.name));
 }

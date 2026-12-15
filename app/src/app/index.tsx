@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { Link, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { AppState, FlatList, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { AppState, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Camera, useCameraDevice, useCameraPermission, useFrameOutput } from "react-native-vision-camera";
 import { useTextRecognition, type Text as OcrText } from "react-native-vision-camera-ocr-plus";
@@ -10,14 +10,23 @@ import { CardFixer, type PendingScan } from "../components/CardFixer";
 import { CONDITIONS, imageUrl, money, pickFinish, priceOf, type Condition } from "../lib/cards";
 import { addToCollection, getMeta, getPrices, type CardRecord } from "../lib/db";
 import { LiveScanGate } from "../lib/liveGate";
-import type { GameKey } from "../lib/match";
+import type { Features, GameKey } from "../lib/match";
 import { matchText } from "../lib/scanner";
 import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
 import { C } from "../lib/theme";
 
+/** How long a card must read the same uncertain way before scanning stops to ask. */
+const ASK_AFTER_MS = 1500;
+
+interface Review {
+  options: CardRecord[];
+  features: Features;
+}
+
 /**
- * Live scanner: the camera reads text continuously and cards are added to the
- * tray as soon as they are recognized. No shutter button.
+ * Live scanner: the camera reads text continuously. A card it is sure of
+ * goes straight into the list. When it can read a card but isn't sure which
+ * one it is, scanning stops and waits for you to pick the card or tap Rescan.
  */
 export default function Scan() {
   const { hasPermission, requestPermission } = useCameraPermission();
@@ -31,14 +40,18 @@ export default function Scan() {
   const [foil, setFoil] = useState(false);
   const [condition, setCondition] = useState<Condition>("NM");
   const [torch, setTorch] = useState(false);
-  const [guess, setGuess] = useState<{ card: CardRecord; confident: boolean; alternatives: CardRecord[] } | null>(null);
+  const [status, setStatus] = useState<{ text: string; read?: string; tone?: "good" | "warn" } | null>(null);
+  const [review, setReview] = useState<Review | null>(null);
   const [pending, setPending] = useState<PendingScan[]>([]);
   const [fixing, setFixing] = useState<PendingScan | null>(null);
 
   const gate = useRef(new LiveScanGate());
   const busy = useRef(false);
+  const halted = useRef(false); // true while waiting for the user
+  const unsure = useRef<{ key: string; since: number } | null>(null);
   const settings = useRef({ foil, condition, active });
   settings.current = { foil, condition, active };
+  halted.current = paused || !!review || !!fixing;
 
   useFocusEffect(
     useCallback(() => {
@@ -65,7 +78,7 @@ export default function Scan() {
   const toPending = useCallback(async (card: CardRecord, alternatives: CardRecord[], confident: boolean): Promise<PendingScan> => {
     const prices = (await getPrices([card.pid])).get(card.pid);
     return {
-      key: `${Date.now()}-${card.pid}`,
+      key: `${Date.now()}-${card.pid}-${Math.random()}`,
       card,
       alternatives,
       confident,
@@ -75,30 +88,58 @@ export default function Scan() {
     };
   }, []);
 
-  // Runs on the JS thread for each recognized frame (frames arriving while busy are dropped).
+  const add = useCallback(async (card: CardRecord, alternatives: CardRecord[], confident: boolean) => {
+    const p = await toPending(card, alternatives, confident);
+    setPending((xs) => [p, ...xs]);
+    Haptics.notificationAsync(confident ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning);
+    setStatus({ text: `Added ${card.name}`, tone: confident ? "good" : "warn" });
+  }, [toPending]);
+
+  // Runs on the JS thread for recognized frames; frames that arrive while busy or halted are dropped.
   const onText = useCallback(async (text: OcrText) => {
-    if (busy.current) return;
+    if (busy.current || halted.current) return;
     busy.current = true;
     try {
-      if (!text.blocks.length) {
+      const result = text.blocks.length ? await matchText(text, settings.current.active) : null;
+      if (halted.current) return;
+      if (!result) {
         gate.current.push(null, false);
-        setGuess(null);
+        unsure.current = null;
+        setStatus(null);
         return;
       }
-      const { best, confident } = await matchText(text, settings.current.active);
-      const top = best[0]?.card ?? null;
-      setGuess(top ? { card: top, confident, alternatives: best.map((b) => b.card) } : null);
-      if (gate.current.push(top?.pid ?? null, confident) && top) {
-        const p = await toPending(top, best.map((b) => b.card), true);
-        setPending((xs) => [p, ...xs]);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      const { best, confident, nameConfident, features } = result;
+      const top = best[0].card;
+      const read = describeRead(features);
+
+      if (confident || nameConfident) {
+        unsure.current = null;
+        const key = confident ? `p:${top.pid}` : `n:${top.norm}`;
+        setStatus({ text: `${top.name}${confident ? "" : " (checking printing…)"}`, read });
+        if (gate.current.push(key, true)) {
+          // Name-only matches are added as the newest printing, marked to check
+          await add(top, best.map((b) => b.card), confident);
+        }
+        return;
+      }
+
+      // Readable but not sure: wait briefly for a better frame, then stop and ask
+      gate.current.push(`u:${top.pid}`, false);
+      const key = top.norm;
+      const now = Date.now();
+      if (!unsure.current || unsure.current.key !== key) unsure.current = { key, since: now };
+      setStatus({ text: `Reading… maybe ${top.name}`, read, tone: "warn" });
+      if (now - unsure.current.since >= ASK_AFTER_MS) {
+        unsure.current = null;
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        setReview({ options: dedupe(best.map((b) => b.card)).slice(0, 6), features });
       }
     } catch {
       // A bad frame is not worth interrupting the scan for
     } finally {
       busy.current = false;
     }
-  }, [toPending]);
+  }, [add]);
 
   const { scanText } = useTextRecognition({ language: "latin", frameSkipThreshold: 4, useLightweightMode: true });
   const frameOutput = useFrameOutput({
@@ -111,12 +152,21 @@ export default function Scan() {
     },
   });
 
-  // Add the current best guess by hand when it isn't sure enough to add itself
-  const addGuess = async () => {
-    if (!guess) return;
-    const p = await toPending(guess.card, guess.alternatives, guess.confident);
-    setPending((xs) => [p, ...xs]);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+  const rescan = () => {
+    setReview(null);
+    setStatus(null);
+    unsure.current = null;
+  };
+
+  const pickFromReview = async (card: CardRecord) => {
+    if (!review) return;
+    const options = review.options;
+    setReview(null);
+    await add(card, options, true);
+    // Don't add it a second time while the same card is still in the frame
+    gate.current.reset();
+    gate.current.push(`p:${card.pid}`, true);
+    gate.current.push(`p:${card.pid}`, true);
   };
 
   const saveAll = async () => {
@@ -124,6 +174,7 @@ export default function Scan() {
       pending.map((p) => ({ pid: p.card.pid, game: p.card.game, finish: p.finish, condition: p.condition, qty: 1, binder: null })),
     );
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setStatus({ text: `Saved ${pending.length} card${pending.length === 1 ? "" : "s"} to your collection`, tone: "good" });
     setPending([]);
     gate.current.reset();
   };
@@ -149,7 +200,7 @@ export default function Scan() {
     );
   }
 
-  const live = focused && appActive && !paused && !fixing && hasData === true;
+  const live = focused && appActive && !paused && !fixing && !review && hasData === true;
 
   return (
     <View style={[s.fill, { backgroundColor: "black" }]}>
@@ -157,7 +208,7 @@ export default function Scan() {
         <Camera
           style={StyleSheet.absoluteFill}
           device={device}
-          isActive={live}
+          isActive={focused && appActive && hasData === true}
           outputs={[frameOutput]}
           torchMode={torch ? "on" : "off"}
           enableNativeTapToFocusGesture
@@ -165,61 +216,93 @@ export default function Scan() {
         />
       )}
       <SafeAreaView style={s.fill} edges={["top"]}>
+        {/* Running tally */}
+        <View style={s.tally}>
+          <View>
+            <Text style={s.tallyBig}>{money(total)}</Text>
+            <Text style={s.dim}>{pending.length} card{pending.length === 1 ? "" : "s"} scanned</Text>
+          </View>
+          <View style={{ flexDirection: "row", gap: 16, alignItems: "center" }}>
+            {pending.length > 0 && (
+              <Pressable onPress={() => { setPending([]); gate.current.reset(); }} hitSlop={8}>
+                <Text style={s.dim}>Clear</Text>
+              </Pressable>
+            )}
+            <Pressable onPress={saveAll} disabled={!pending.length} style={[s.saveBtn, !pending.length && { opacity: 0.4 }]}>
+              <Text style={s.btnText}>Add to collection</Text>
+            </Pressable>
+          </View>
+        </View>
+
         <View style={s.topRow}>
           {games.map((g) => (
             <Chip key={g} on={active.includes(g)} label={GAME_LABELS[g]}
               onPress={() => setActive((a) => (a.includes(g) ? (a.length > 1 ? a.filter((x) => x !== g) : a) : [...a, g]))} />
           ))}
-        </View>
-        <View style={s.topRow}>
           <Chip on={foil} label={foil ? "Foil" : "Non-foil"} onPress={() => setFoil(!foil)} />
           <Chip on label={condition} onPress={() => setCondition(CONDITIONS[(CONDITIONS.indexOf(condition) + 1) % CONDITIONS.length])} />
           <Chip on={torch} label="Light" onPress={() => setTorch(!torch)} />
           <Chip on={paused} label={paused ? "Paused" : "Pause"} onPress={() => setPaused(!paused)} />
         </View>
 
-        <View style={s.guideWrap} pointerEvents="box-none">
-          <View style={[s.guide, guess?.confident && { borderColor: C.good }]} pointerEvents="none" />
-          {paused ? (
-            <Text style={s.hint}>Paused</Text>
-          ) : guess ? (
-            <Pressable onPress={addGuess} style={s.guessBox}>
-              <Text style={s.guessText} numberOfLines={1}>
-                {guess.card.name} · {guess.card.setAbbr} {guess.card.number}
-              </Text>
-              {!guess.confident && <Text style={s.guessSub}>Not sure. Tap to add anyway</Text>}
-            </Pressable>
-          ) : (
-            <Text style={s.hint}>Hold a card in the frame</Text>
-          )}
+        {/* Card guide and live status */}
+        <View style={s.guideWrap} pointerEvents="none">
+          <View style={[s.guide, status?.tone === "good" && { borderColor: C.good }, status?.tone === "warn" && { borderColor: C.warn }]} />
+          <View style={s.statusBox}>
+            <Text style={s.statusText} numberOfLines={1}>
+              {paused ? "Paused" : review ? "Waiting for you" : status?.text ?? "Hold a card in the frame"}
+            </Text>
+            {!!status?.read && live && <Text style={s.readText} numberOfLines={1}>{status.read}</Text>}
+          </View>
         </View>
 
-        {pending.length > 0 && (
-          <View style={s.tray}>
-            <View style={s.trayHead}>
-              <Text style={s.text}>{pending.length} scanned · {money(total)}</Text>
-              <View style={{ flexDirection: "row", gap: 16 }}>
-                <Pressable onPress={() => { setPending([]); gate.current.reset(); }}><Text style={s.dim}>Clear</Text></Pressable>
-                <Pressable onPress={saveAll}><Text style={s.link}>Add to collection</Text></Pressable>
-              </View>
-            </View>
-            <FlatList
-              horizontal
-              data={pending}
-              keyExtractor={(p) => p.key}
-              contentContainerStyle={{ gap: 8, paddingHorizontal: 8 }}
-              renderItem={({ item }) => (
-                <Pressable onPress={() => setFixing(item)} style={[s.tile, !item.confident && { borderColor: C.warn }]}>
-                  <Image source={{ uri: imageUrl(item.card) }} style={s.thumb} />
-                  <Text style={s.tileName} numberOfLines={1}>{item.card.name}</Text>
-                  <Text style={s.tileSub} numberOfLines={1}>{item.card.setAbbr} {item.card.number} · {item.finish}</Text>
-                  <Text style={s.tilePrice}>{money(priceOf(item.prices, item.finish))}</Text>
-                </Pressable>
-              )}
-            />
-          </View>
-        )}
+        {/* Scanned list */}
+        <View style={s.list}>
+          <FlatList
+            data={pending}
+            keyExtractor={(p) => p.key}
+            ListEmptyComponent={<Text style={[s.dim, { padding: 12, textAlign: "center" }]}>Scanned cards show up here</Text>}
+            renderItem={({ item }) => (
+              <Pressable onPress={() => setFixing(item)} style={s.row}>
+                <Image source={{ uri: imageUrl(item.card) }} style={s.rowImg} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.rowName} numberOfLines={1}>{item.card.name}</Text>
+                  <Text style={[s.rowSub, !item.confident && { color: C.warn }]} numberOfLines={1}>
+                    {item.card.setName} · {item.card.number} · {item.finish} · {item.condition}
+                    {!item.confident ? " · check printing" : ""}
+                  </Text>
+                </View>
+                <Text style={s.rowPrice}>{money(priceOf(item.prices, item.finish))}</Text>
+              </Pressable>
+            )}
+          />
+        </View>
       </SafeAreaView>
+
+      {/* Stop-and-ask panel */}
+      {review && (
+        <View style={s.reviewWrap}>
+          <View style={s.review}>
+            <Text style={s.reviewTitle}>Which card is this?</Text>
+            <Text style={s.dim}>{describeRead(review.features)}</Text>
+            <ScrollView style={{ maxHeight: 320 }} contentContainerStyle={{ gap: 4, paddingVertical: 8 }}>
+              {review.options.map((c) => (
+                <Pressable key={c.pid} onPress={() => pickFromReview(c)} style={({ pressed }) => [s.opt, pressed && { backgroundColor: C.line }]}>
+                  <Image source={{ uri: imageUrl(c) }} style={s.optImg} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.rowName} numberOfLines={1}>{c.name}</Text>
+                    <Text style={s.rowSub} numberOfLines={1}>{GAME_LABELS[c.game]} · {c.setName} · {c.number}</Text>
+                  </View>
+                  <Text style={s.link}>Add</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <Pressable onPress={rescan} style={[s.btn, { alignItems: "center" }]}>
+              <Text style={s.btnText}>Rescan</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
 
       {fixing && (
         <CardFixer
@@ -240,40 +323,26 @@ export default function Scan() {
   );
 }
 
+/** A short line on what the camera read, e.g. Read: "pikachu" · #25/165. */
+function describeRead(f: Features): string {
+  const name = f.names[0] ? `"${f.names[0]}"` : "no name";
+  const num = f.numbers[0] ? `#${f.numbers[0].key}${f.numbers[0].total ? `/${f.numbers[0].total}` : ""}` : "no number";
+  const set = f.setCodes[0] ? ` · ${f.setCodes[0]}` : "";
+  return `Read: ${name} · ${num}${set}`;
+}
+
+function dedupe(cards: CardRecord[]) {
+  const seen = new Set<number>();
+  return cards.filter((c) => (seen.has(c.pid) ? false : (seen.add(c.pid), true)));
+}
+
 function Chip({ label, on, onPress }: { label: string; on?: boolean; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={[s.chip, on && s.chipOn]}>
+    <Pressable onPress={onPress} style={[s.chip, on && s.chipOn]} hitSlop={4}>
       <Text style={s.chipText}>{label}</Text>
     </Pressable>
   );
 }
-
-const s = StyleSheet.create({
-  fill: { flex: 1, backgroundColor: "transparent" },
-  center: { alignItems: "center", justifyContent: "center", gap: 12, backgroundColor: C.bg, padding: 24 },
-  text: { color: C.text, fontSize: 15 },
-  dim: { color: C.dim },
-  link: { color: C.accent, fontWeight: "600" },
-  btn: { backgroundColor: C.accent, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 10 },
-  btnText: { color: "white", fontWeight: "600" },
-  topRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 10, paddingTop: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: "rgba(0,0,0,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.2)" },
-  chipOn: { backgroundColor: "rgba(79,140,255,0.85)", borderColor: C.accent },
-  chipText: { color: "white", fontSize: 13 },
-  guideWrap: { flex: 1, alignItems: "center", justifyContent: "center" },
-  guide: { width: "70%", aspectRatio: 63 / 88, borderWidth: 2, borderColor: "rgba(255,255,255,0.7)", borderRadius: 14 },
-  hint: { color: "white", marginTop: 10, backgroundColor: "rgba(0,0,0,0.6)", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  guessBox: { marginTop: 10, backgroundColor: "rgba(0,0,0,0.7)", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, alignItems: "center", maxWidth: "85%" },
-  guessText: { color: "white", fontWeight: "600" },
-  guessSub: { color: C.warn, fontSize: 12 },
-  tray: { backgroundColor: "rgba(20,22,28,0.95)", paddingVertical: 8 },
-  trayHead: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 12, paddingBottom: 6 },
-  tile: { width: 96, backgroundColor: C.card, borderRadius: 8, padding: 4, borderWidth: 1, borderColor: "transparent" },
-  thumb: { width: "100%", aspectRatio: 63 / 88, borderRadius: 4, backgroundColor: C.line },
-  tileName: { color: C.text, fontSize: 11, marginTop: 2 },
-  tileSub: { color: C.dim, fontSize: 10 },
-  tilePrice: { color: C.good, fontSize: 12, fontWeight: "600" },
-});
 
 /** If the scanner fails to start, keep the rest of the app usable and show why. */
 export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Promise<void> }) {
@@ -287,3 +356,36 @@ export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Pro
     </SafeAreaView>
   );
 }
+
+const s = StyleSheet.create({
+  fill: { flex: 1, backgroundColor: "transparent" },
+  center: { alignItems: "center", justifyContent: "center", gap: 12, backgroundColor: C.bg, padding: 24 },
+  text: { color: C.text, fontSize: 15 },
+  dim: { color: C.dim, fontSize: 12 },
+  link: { color: C.accent, fontWeight: "600" },
+  btn: { backgroundColor: C.accent, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 10 },
+  btnText: { color: "white", fontWeight: "600" },
+  tally: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: "rgba(20,22,28,0.92)", paddingHorizontal: 14, paddingVertical: 8 },
+  tallyBig: { color: C.good, fontSize: 24, fontWeight: "700" },
+  saveBtn: { backgroundColor: C.accent, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
+  topRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 10, paddingTop: 8 },
+  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: "rgba(0,0,0,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.2)" },
+  chipOn: { backgroundColor: "rgba(79,140,255,0.85)", borderColor: C.accent },
+  chipText: { color: "white", fontSize: 13 },
+  guideWrap: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 8 },
+  guide: { height: "78%", aspectRatio: 63 / 88, borderWidth: 2, borderColor: "rgba(255,255,255,0.7)", borderRadius: 14 },
+  statusBox: { marginTop: 8, backgroundColor: "rgba(0,0,0,0.7)", paddingHorizontal: 12, paddingVertical: 5, borderRadius: 8, alignItems: "center", maxWidth: "90%" },
+  statusText: { color: "white", fontWeight: "600" },
+  readText: { color: C.dim, fontSize: 11 },
+  list: { height: "30%", backgroundColor: "rgba(20,22,28,0.95)" },
+  row: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
+  rowImg: { width: 32, aspectRatio: 63 / 88, borderRadius: 3, backgroundColor: C.line },
+  rowName: { color: C.text, fontWeight: "600", fontSize: 14 },
+  rowSub: { color: C.dim, fontSize: 11 },
+  rowPrice: { color: C.good, fontWeight: "600" },
+  reviewWrap: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
+  review: { backgroundColor: C.bg, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 4 },
+  reviewTitle: { color: C.text, fontSize: 18, fontWeight: "700" },
+  opt: { flexDirection: "row", alignItems: "center", gap: 10, padding: 8, borderRadius: 8, backgroundColor: C.card },
+  optImg: { width: 40, aspectRatio: 63 / 88, borderRadius: 3, backgroundColor: C.line },
+});
