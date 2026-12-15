@@ -55,7 +55,7 @@ export function readBackup(json: unknown): { backup: Backup; summary: string } {
   const copies = (b.tables.collection ?? []).reduce((n, r) => n + (Number(r[4]) || 0), 0);
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const summary =
-    `${copies} card${copies === 1 ? "" : "s"}, ${(b.tables.binders ?? []).length} binders, ` +
+    `${plural(copies, "card")}, ${plural((b.tables.binders ?? []).length, "binder")}, ` +
     `${(b.tables.wants ?? []).length} wanted, from ${new Date(b.made).toLocaleString()}`;
   return { backup: b, summary };
 }
