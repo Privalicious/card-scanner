@@ -7,6 +7,9 @@ import {
   collectionValueHistory, getPrices, listCollection, listWants, removeCollectionItem, updateCollectionItem, updateWant,
   type CardRecord, type CollectionItem, type PriceData, type WantItem,
 } from "../lib/db";
+import { File, Paths } from "expo-file-system";
+import * as Sharing from "expo-sharing";
+import { collectionCsv } from "../lib/csv";
 import { GAME_LABELS } from "../lib/sync";
 import { C } from "../lib/theme";
 
@@ -45,6 +48,14 @@ export default function Collection() {
     load();
   };
 
+  const exportCsv = async () => {
+    const file = new File(Paths.cache, `card-collection-${new Date().toISOString().slice(0, 10)}.csv`);
+    if (file.exists) file.delete();
+    file.create();
+    await file.write(collectionCsv(rows, prices));
+    await Sharing.shareAsync(file.uri, { mimeType: "text/csv", dialogTitle: "Export collection", UTI: "public.comma-separated-values-text" });
+  };
+
   const shownWants = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? wants.filter((r) => r.name.toLowerCase().includes(q) || r.setName?.toLowerCase().includes(q)) : wants;
@@ -67,6 +78,11 @@ export default function Collection() {
             <Text style={s.dim}>{count} cards</Text>
           </View>
           {!query && <ValueChart points={history} />}
+          {rows.length > 0 && (
+            <Pressable onPress={() => exportCsv().catch(() => {})} hitSlop={8} style={{ alignSelf: "flex-start", marginTop: 6 }}>
+              <Text style={{ color: C.accent, fontWeight: "600" }}>Export CSV</Text>
+            </Pressable>
+          )}
         </View>
       ) : (
         <View style={s.summary}>

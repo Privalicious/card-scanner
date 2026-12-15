@@ -14,9 +14,11 @@ const card = {
 };
 const sealed = { productId: 1, name: "Booster Box", cleanName: "Booster Box", groupId: 24344, extendedData: [] };
 
-test("singles are products with a collector number", () => {
+test("singles are products with a collector number or a rarity", () => {
   assert.equal(isSingle(card), true);
   assert.equal(isSingle(sealed), false);
+  // Alpha cards on TCGplayer have a rarity but no collector number
+  assert.equal(isSingle({ ...card, extendedData: [{ name: "Rarity", value: "R" }] }), true);
 });
 
 test("card row carries name, set, number, rarity and scryfall id", () => {

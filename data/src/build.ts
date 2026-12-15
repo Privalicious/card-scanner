@@ -131,9 +131,13 @@ function ext(p: TcgProduct, key: string): string | undefined {
   return p.extendedData.find((e) => e.name === key)?.value;
 }
 
-/** Singles have a collector number; sealed product, sleeves etc. do not. */
+/**
+ * Singles have a collector number or a rarity; sealed product, sleeves etc.
+ * have neither. Magic cards from before collector numbers were printed
+ * (Alpha to about 1998) only have a rarity.
+ */
 export function isSingle(p: TcgProduct): boolean {
-  return !!ext(p, "Number");
+  return !!ext(p, "Number") || !!ext(p, "Rarity");
 }
 
 export function toCardRow(p: TcgProduct, scryfall?: Map<number, string>): CardRow {
@@ -141,7 +145,7 @@ export function toCardRow(p: TcgProduct, scryfall?: Map<number, string>): CardRo
     p.productId,
     p.cleanName || p.name,
     p.groupId,
-    ext(p, "Number") ?? "",
+    ext(p, "Number") ?? mtgNumberById.get(p.productId) ?? "",
     ext(p, "Rarity") ?? "",
     scryfall?.get(p.productId) ?? null,
   ];
@@ -176,6 +180,8 @@ export function mtgInfo(c: { colors?: string[]; type_line?: string; layout?: str
 }
 
 export const mtgInfoById = new Map<number, MtgInfo>();
+/** Scryfall's collector number, for old cards TCGplayer lists without one. */
+export const mtgNumberById = new Map<number, string>();
 
 /** Streams Scryfall's default-cards bulk file into tcgplayerId -> scryfallId (and fills mtgInfoById). */
 async function loadScryfallMap(): Promise<Map<number, string>> {
@@ -197,6 +203,7 @@ async function loadScryfallMap(): Promise<Map<number, string>> {
       if (!tid) continue;
       map.set(tid, c.id);
       mtgInfoById.set(tid, info);
+      if (c.collector_number) mtgNumberById.set(tid, String(c.collector_number));
     }
   }
   log(`scryfall: ${map.size} tcgplayer ids mapped`);

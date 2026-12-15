@@ -136,6 +136,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: card-scanner-apk
@@ -167,6 +168,8 @@ jobs:
             echo "---- app process ----"
             cat /tmp/pid.txt
             test -s /tmp/pid.txt
+            adb shell am force-stop com.privalicious.cardscanner
+            python3 app/e2e/walkthrough.py /tmp/screens
       - name: Keep emulator log and screenshot
         if: always()
         uses: actions/upload-artifact@v4
@@ -175,3 +178,17 @@ jobs:
           path: |
             /tmp/logcat.txt
             /tmp/screen.png
+            /tmp/screens
+      - name: Publish walkthrough screenshots
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Screens from the emulator walkthrough, viewable without downloading an artifact zip
+          [ -d /tmp/screens ] || exit 0
+          gh release view ci-screens >/dev/null 2>&1 || \
+            gh release create ci-screens --prerelease --latest=false --title "Emulator walkthrough screenshots" \
+              --notes "Screenshots from the latest pull request's emulator walkthrough."
+          gh release view ci-screens --json assets --jq '.assets[].name' | while read -r a; do gh release delete-asset ci-screens "$a" -y; done
+          gh release upload ci-screens /tmp/screens/* --clobber

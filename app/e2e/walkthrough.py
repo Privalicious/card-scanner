@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Drives the installed app on an emulator through its main screens.
+
+Taps by visible text (via uiautomator), saves a screenshot per step to
+OUT_DIR, and fails if the app dies or logs a JavaScript error. Run after the
+APK is installed:  python3 walkthrough.py OUT_DIR
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+PKG = "com.privalicious.cardscanner"
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/screens"
+os.makedirs(OUT, exist_ok=True)
+step_no = 0
+failures = []
+
+
+def adb(*args, check=False, binary=False):
+    r = subprocess.run(["adb", *args], capture_output=True, check=check)
+    return r.stdout if binary else r.stdout.decode(errors="replace")
+
+
+def nodes():
+    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+    xml = adb("shell", "cat", "/sdcard/ui.xml")
+    try:
+        root = ET.fromstring(xml[xml.index("<?xml"):] if "<?xml" in xml else xml)
+    except Exception:
+        return []
+    out = []
+    for n in root.iter("node"):
+        b = re.findall(r"\d+", n.get("bounds", ""))
+        if len(b) == 4:
+            x1, y1, x2, y2 = map(int, b)
+            out.append((n.get("text") or "", n.get("content-desc") or "", (x1 + x2) // 2, (y1 + y2) // 2))
+    return out
+
+
+def find(pattern):
+    rx = re.compile(pattern, re.I)
+    for text, desc, x, y in nodes():
+        if (text and rx.search(text)) or (desc and rx.search(desc)):
+            return x, y
+    return None
+
+
+def tap(pattern, wait=8.0, required=True):
+    end = time.time() + wait
+    while time.time() < end:
+        pos = find(pattern)
+        if pos:
+            adb("shell", "input", "tap", str(pos[0]), str(pos[1]))
+            time.sleep(1.5)
+            return True
+        time.sleep(1)
+    if required:
+        failures.append(f"could not find '{pattern}'")
+        print(f"!! could not find '{pattern}'")
+    return False
+
+
+def wait_for(pattern, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        if find(pattern):
+            return True
+        time.sleep(3)
+    failures.append(f"timed out waiting for '{pattern}'")
+    print(f"!! timed out waiting for '{pattern}'")
+    return False
+
+
+def shot(name):
+    global step_no
+    step_no += 1
+    path = os.path.join(OUT, f"{step_no:02d}-{name}.png")
+    with open(path, "wb") as f:
+        f.write(adb("exec-out", "screencap", "-p", binary=True))
+    alive = adb("shell", "pidof", PKG).strip()
+    print(f"[{step_no:02d}] {name}{'' if alive else '  (APP NOT RUNNING)'}")
+    if not alive:
+        failures.append(f"app not running at step {name}")
+
+
+adb("logcat", "-c")
+adb("shell", "pm", "grant", PKG, "android.permission.CAMERA")
+adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
+time.sleep(20)
+shot("first-open")
+
+# Download Riftbound and Pokémon card data
+tap(r"^Card data")
+time.sleep(2)
+tap(r"^Riftbound$")
+tap(r"^Pok")
+shot("card-data")
+tap(r"Download card data|Update card data")
+wait_for(r"Up to date", 420)
+shot("synced")
+
+# Browse a set, filter, grid, card detail
+tap(r"^Browse")
+time.sleep(3)
+shot("browse-sets")
+tap(r"^Pok")
+time.sleep(3)
+tap(r"^Riftbound$")
+time.sleep(3)
+tap(r"Origins")
+time.sleep(4)
+shot("set-list")
+tap(r"^Filters")
+time.sleep(2)
+shot("filter-sheet")
+tap(r"^Price: high to low")
+tap(r"^Rare \d+", required=False)
+tap(r"^Show \d")
+time.sleep(2)
+shot("filtered")
+tap(r"^Grid$")
+time.sleep(4)
+shot("grid")
+tap(r"^List$")
+time.sleep(2)
+pos = find(r"\$\d")
+if pos:
+    adb("shell", "input", "tap", str(pos[0] - 300), str(pos[1]))
+    time.sleep(3)
+    shot("card-detail")
+    tap(r"^Add to want list")
+    tap(r"^Add .* to collection")
+    shot("card-added")
+    tap(r"^Close$")
+adb("shell", "input", "keyevent", "4")  # back to all sets
+time.sleep(2)
+shot("back-to-sets")
+
+# Search
+tap(r"Search all")
+adb("shell", "input", "text", "jinx")
+time.sleep(4)
+shot("search")
+adb("shell", "input", "keyevent", "4")
+
+# Collection and want list
+tap(r"^Collection")
+time.sleep(3)
+shot("collection")
+tap(r"^Want list")
+time.sleep(2)
+shot("want-list")
+
+# Scanner, binder mode and history
+tap(r"^Scan")
+time.sleep(6)
+shot("scanner")
+tap(r"^Binder page")
+time.sleep(4)
+shot("binder-mode")
+tap(r"^Binder page")
+tap(r"^History")
+time.sleep(2)
+shot("history")
+adb("shell", "input", "keyevent", "4")
+time.sleep(2)
+shot("end")
+
+log = adb("logcat", "-d")
+with open(os.path.join(OUT, "logcat.txt"), "w") as f:
+    f.write(log)
+js_errors = [l for l in log.splitlines() if re.search(r"ReactNativeJS.*(Error|TypeError|Unhandled|Warning: Each child)|FATAL EXCEPTION", l)]
+for l in js_errors[:40]:
+    print("JS:", l)
+if js_errors:
+    failures.append(f"{len(js_errors)} error lines in the log")
+print("\n".join(["FAILURES:"] + failures) if failures else "walkthrough passed")
+sys.exit(1 if failures else 0)
