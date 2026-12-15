@@ -73,11 +73,14 @@ const CARD_SELECT = `
   FROM cards c LEFT JOIN sets s ON s.id = c.set_id`;
 
 /**
- * Cards sharing a collector number or a name with what was read. Exact names
- * and numbers are fetched first; short (3-letter) prefixes, which can match
- * thousands of cards, only fill in up to a limit.
+ * Cards sharing a collector number or a name with what was read.
+ * "precise" uses exact numbers and full names (fast, small); "loose" uses
+ * 3-letter name prefixes to survive misreads and can match thousands of cards,
+ * so the scanner only runs it when the precise lookup didn't find a good name.
  */
-export async function findCandidates(games: GameKey[], numKeys: string[], prefixes: string[]): Promise<CardRecord[]> {
+export async function findCandidates(
+  games: GameKey[], numKeys: string[], prefixes: string[], mode: "precise" | "loose" | "both" = "both",
+): Promise<CardRecord[]> {
   if (!games.length || (!numKeys.length && !prefixes.length)) return [];
   const db = await getDb();
   const g = games.map(() => "?").join(",");
@@ -101,8 +104,8 @@ export async function findCandidates(games: GameKey[], numKeys: string[], prefix
     );
   };
 
-  const precise = await query(numKeys, prefixes.filter((p) => p.length > 3), 4000);
-  const loose = await query([], prefixes.filter((p) => p.length <= 3), 1500);
+  const precise = mode === "loose" ? [] : await query(numKeys, prefixes.filter((p) => p.length > 3), 4000);
+  const loose = mode === "precise" ? [] : await query([], prefixes.filter((p) => p.length <= 3), 1500);
   const seen = new Set(precise.map((c) => c.pid));
   return [...precise, ...loose.filter((c) => !seen.has(c.pid))];
 }

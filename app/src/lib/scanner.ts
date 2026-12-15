@@ -19,7 +19,18 @@ function rawLines(result: Text): RawLine[] {
     .map((l) => ({ text: l.lineText, x: l.lineFrame.x, y: l.lineFrame.y, width: l.lineFrame.width, height: l.lineFrame.height }));
 }
 
+let last: { key: string; result: ScanResult | null } | null = null;
+
 export async function matchText(result: Text, games: GameKey[]): Promise<ScanResult | null> {
+  // The camera often delivers the same reading several frames in a row; reuse the match
+  const key = `${games.join(",")}|${result.resultText}`;
+  if (last?.key === key) return last.result;
+  const out = await match(result, games);
+  last = { key, result: out };
+  return out;
+}
+
+async function match(result: Text, games: GameKey[]): Promise<ScanResult | null> {
   const options = layouts(rawLines(result)).map(extractFeatures);
   if (!options.length) return null;
 
@@ -31,15 +42,24 @@ export async function matchText(result: Text, games: GameKey[]): Promise<ScanRes
     k.numKeys.forEach((x) => numKeys.add(x));
     k.prefixes.forEach((x) => prefixes.add(x));
   }
-  const candidates = await findCandidates(games, [...numKeys], [...prefixes]);
 
-  let pick: ScanResult | null = null;
-  for (const features of options) {
-    const best = scoreCandidates(features, candidates).slice(0, 8);
-    if (!best.length) continue;
-    if (!pick || best[0].score > pick.best[0].score) {
-      pick = { best, confident: isConfident(best), nameConfident: isNameConfident(best), features };
+  const pick = (candidates: CardRecord[]) => {
+    let best: ScanResult | null = null;
+    for (const features of options) {
+      const scored = scoreCandidates(features, candidates).slice(0, 8);
+      if (!scored.length) continue;
+      if (!best || scored[0].score > best.best[0].score) {
+        best = { best: scored, confident: isConfident(scored), nameConfident: isNameConfident(scored), features };
+      }
     }
-  }
-  return pick;
+    return best;
+  };
+
+  // Exact names and numbers first; only widen the search when that finds no clear name
+  const precise = await findCandidates(games, [...numKeys], [...prefixes], "precise");
+  const first = pick(precise);
+  if (first && (first.confident || first.nameConfident || first.best[0].name >= 0.95)) return first;
+  const loose = await findCandidates(games, [], [...prefixes], "loose");
+  const seen = new Set(precise.map((c) => c.pid));
+  return pick([...precise, ...loose.filter((c) => !seen.has(c.pid))]);
 }

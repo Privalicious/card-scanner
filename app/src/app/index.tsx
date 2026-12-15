@@ -1,13 +1,14 @@
 import * as Haptics from "expo-haptics";
+import { CardImage } from "../components/CardImage";
 import { Link, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { AppState, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AppState, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Camera, useCameraDevice, useCameraPermission, useFrameOutput } from "react-native-vision-camera";
+import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput } from "react-native-vision-camera";
 import { useTextRecognition, type Text as OcrText } from "react-native-vision-camera-ocr-plus";
 import { scheduleOnRN } from "react-native-worklets";
 import { CardFixer, type PendingScan } from "../components/CardFixer";
-import { CONDITIONS, imageUrl, money, pickFinish, priceOf, type Condition } from "../lib/cards";
+import { CONDITIONS, money, pickFinish, priceOf, type Condition } from "../lib/cards";
 import { addToCollection, getMeta, getPrices, type CardRecord } from "../lib/db";
 import { LiveScanGate } from "../lib/liveGate";
 import type { Features, GameKey } from "../lib/match";
@@ -141,9 +142,13 @@ export default function Scan() {
     }
   }, [add]);
 
-  const { scanText } = useTextRecognition({ language: "latin", frameSkipThreshold: 4, useLightweightMode: true });
+  const { scanText } = useTextRecognition({ language: "latin", frameSkipThreshold: 2, useLightweightMode: true });
   const frameOutput = useFrameOutput({
     pixelFormat: "rgb", // required by the OCR plugin on Android
+    // Full-HD frames: small text (collector numbers, set codes, dark card frames) reads far better than at preview size
+    targetResolution: CommonResolutions.FHD_16_9,
+    enablePreviewSizedOutputBuffers: false,
+    dropFramesWhileBusy: true,
     onFrame: (frame) => {
       "worklet";
       const result = scanText(frame);
@@ -264,7 +269,7 @@ export default function Scan() {
             ListEmptyComponent={<Text style={[s.dim, { padding: 12, textAlign: "center" }]}>Scanned cards show up here</Text>}
             renderItem={({ item }) => (
               <Pressable onPress={() => setFixing(item)} style={s.row}>
-                <Image source={{ uri: imageUrl(item.card) }} style={s.rowImg} />
+                <CardImage card={item.card} width={32} />
                 <View style={{ flex: 1 }}>
                   <Text style={s.rowName} numberOfLines={1}>{item.card.name}</Text>
                   <Text style={[s.rowSub, !item.confident && { color: C.warn }]} numberOfLines={1}>
@@ -288,7 +293,7 @@ export default function Scan() {
             <ScrollView style={{ maxHeight: 320 }} contentContainerStyle={{ gap: 4, paddingVertical: 8 }}>
               {review.options.map((c) => (
                 <Pressable key={c.pid} onPress={() => pickFromReview(c)} style={({ pressed }) => [s.opt, pressed && { backgroundColor: C.line }]}>
-                  <Image source={{ uri: imageUrl(c) }} style={s.optImg} />
+                  <CardImage card={c} width={44} />
                   <View style={{ flex: 1 }}>
                     <Text style={s.rowName} numberOfLines={1}>{c.name}</Text>
                     <Text style={s.rowSub} numberOfLines={1}>{GAME_LABELS[c.game]} · {c.setName} · {c.number}</Text>

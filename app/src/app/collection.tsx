@@ -1,7 +1,8 @@
 import { useFocusEffect } from "expo-router";
+import { CardImage } from "../components/CardImage";
 import { useCallback, useMemo, useState } from "react";
-import { FlatList, Image, Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { imageUrl, money, priceOf, tcgplayerUrl } from "../lib/cards";
+import { FlatList, Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { money, priceOf, tcgplayerUrl } from "../lib/cards";
 import { getPrices, listCollection, removeCollectionItem, updateCollectionItem, type CardRecord, type CollectionItem, type PriceData } from "../lib/db";
 import { GAME_LABELS } from "../lib/sync";
 import { C } from "../lib/theme";
@@ -49,7 +50,7 @@ export default function Collection() {
         renderItem={({ item: r }) => (
           <View style={s.row}>
             <Pressable onPress={() => Linking.openURL(tcgplayerUrl(r.pid))}>
-              <Image source={{ uri: imageUrl(r) }} style={s.img} />
+              <CardImage card={r} width={48} />
             </Pressable>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={s.name} numberOfLines={1}>{r.name}</Text>

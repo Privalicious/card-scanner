@@ -30,11 +30,21 @@ export function money(n: number | null | undefined): string {
   return n >= 1000 ? `$${Math.round(n).toLocaleString()}` : `$${n.toFixed(2)}`;
 }
 
+/**
+ * Card picture. Magic uses Scryfall's image CDN (its API rejects Android's
+ * default user agent, so the API's image redirect can't be used); everything
+ * else, and any Magic card Scryfall lacks, uses TCGplayer's product image.
+ */
 export function imageUrl(card: { pid: number; scry?: string | null }, size: "small" | "large" = "small"): string {
   if (card.scry) {
-    return `https://api.scryfall.com/cards/${card.scry}?format=image&version=${size === "small" ? "small" : "normal"}`;
+    const id = card.scry;
+    return `https://cards.scryfall.io/${size === "small" ? "small" : "normal"}/front/${id[0]}/${id[1]}/${id}.jpg`;
   }
-  return `https://tcgplayer-cdn.tcgplayer.com/product/${card.pid}_${size === "small" ? "200w" : "400w"}.jpg`;
+  return tcgImageUrl(card.pid, size);
+}
+
+export function tcgImageUrl(pid: number, size: "small" | "large" = "small"): string {
+  return `https://tcgplayer-cdn.tcgplayer.com/product/${pid}_${size === "small" ? "200w" : "400w"}.jpg`;
 }
 
 export function tcgplayerUrl(pid: number): string {

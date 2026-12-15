@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { FlatList, Image, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { CONDITIONS, finishesFor, imageUrl, money, pickFinish, priceOf, type Condition } from "../lib/cards";
+import { CardImage } from "./CardImage";
+import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { CONDITIONS, finishesFor, money, pickFinish, priceOf, type Condition } from "../lib/cards";
 import { getPrices, otherPrintings, searchByName, type CardRecord, type PriceData } from "../lib/db";
 import { C } from "../lib/theme";
 
@@ -47,7 +48,7 @@ export function CardFixer({ scan, onClose, onChange, onRemove }: {
       <View style={s.backdrop}>
         <View style={s.sheet}>
           <View style={s.head}>
-            <Image source={{ uri: imageUrl(draft.card, "large") }} style={s.img} />
+            <CardImage card={draft.card} width={110} size="large" style={{ borderRadius: 6 }} />
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={s.name}>{draft.card.name}</Text>
               <Text style={s.dim}>{draft.card.setName} · {draft.card.number} · {draft.card.rarity}</Text>
@@ -84,7 +85,7 @@ export function CardFixer({ scan, onClose, onChange, onRemove }: {
               const p = prices.get(item.pid);
               return (
                 <Pressable onPress={() => choose(item)} style={[s.opt, item.pid === draft.card.pid && { backgroundColor: C.line }]}>
-                  <Image source={{ uri: imageUrl(item) }} style={s.optImg} />
+                  <CardImage card={item} width={36} />
                   <View style={{ flex: 1 }}>
                     <Text style={s.text} numberOfLines={1}>{item.name}</Text>
                     <Text style={s.dim} numberOfLines={1}>{item.setName} · {item.number}</Text>

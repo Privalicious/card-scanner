@@ -1,8 +1,9 @@
 import { useFocusEffect } from "expo-router";
+import { CardImage } from "../components/CardImage";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BackHandler, FlatList, Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { BackHandler, FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { CardDetail } from "../components/CardDetail";
-import { imageUrl, money, pickFinish, priceOf } from "../lib/cards";
+import { money, pickFinish, priceOf } from "../lib/cards";
 import { cardsInSet, getPrices, listSets, searchByName, type CardRecord, type PriceData, type SetSummary } from "../lib/db";
 import type { GameKey } from "../lib/match";
 import { enabledGames, GAME_LABELS } from "../lib/sync";
@@ -117,7 +118,7 @@ export default function Browse() {
               const p = prices.get(item.pid);
               return (
                 <Pressable onPress={() => setOpen(item)} style={s.row}>
-                  <Image source={{ uri: imageUrl(item) }} style={s.img} />
+                  <CardImage card={item} width={40} />
                   <View style={{ flex: 1 }}>
                     <Text style={s.name} numberOfLines={1}>{item.name}</Text>
                     <Text style={s.dim} numberOfLines={1}>{searching ? `${item.setName} · ` : ""}#{item.number} · {item.rarity}</Text>

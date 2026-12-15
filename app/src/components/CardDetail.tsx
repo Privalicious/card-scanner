@@ -1,7 +1,8 @@
 import * as Haptics from "expo-haptics";
+import { CardImage } from "./CardImage";
 import { useState } from "react";
-import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { CONDITIONS, finishesFor, imageUrl, money, pickFinish, priceOf, tcgplayerUrl, type Condition } from "../lib/cards";
+import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { CONDITIONS, finishesFor, money, pickFinish, priceOf, tcgplayerUrl, type Condition } from "../lib/cards";
 import { addToCollection, type CardRecord, type PriceData } from "../lib/db";
 import { GAME_LABELS } from "../lib/sync";
 import { C } from "../lib/theme";
@@ -24,7 +25,7 @@ export function CardDetail({ card, prices, onClose }: { card: CardRecord; prices
       <View style={s.backdrop}>
         <ScrollView style={s.sheet} contentContainerStyle={{ gap: 10, paddingBottom: 24 }}>
           <View style={{ flexDirection: "row", gap: 14 }}>
-            <Image source={{ uri: imageUrl(card, "large") }} style={s.img} />
+            <CardImage card={card} width={150} size="large" style={{ borderRadius: 8 }} />
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={s.name}>{card.name}</Text>
               <Text style={s.dim}>{GAME_LABELS[card.game]}</Text>
