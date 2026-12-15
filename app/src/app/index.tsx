@@ -4,16 +4,19 @@ import { Link, useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useRef, useState, type ComponentRef } from "react";
 import { AppState, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput } from "react-native-vision-camera";
-import { useTextRecognition, type Text as OcrText } from "react-native-vision-camera-ocr-plus";
+import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput, usePhotoOutput } from "react-native-vision-camera";
+import { PhotoRecognizer, useTextRecognition, type Text as OcrText } from "react-native-vision-camera-ocr-plus";
 import { createSynchronizable, scheduleOnRN } from "react-native-worklets";
+import { BinderReview, type Pocket } from "../components/BinderReview";
 import { CardFixer, type PendingScan } from "../components/CardFixer";
+import { ScanHistory } from "../components/ScanHistory";
+import { GRIDS, splitPockets } from "../lib/binder";
 import { CONDITIONS, money, pickFinish, priceOf, type Condition } from "../lib/cards";
-import { addToCollection, getMeta, getPrices, printsInFamily, type CardRecord } from "../lib/db";
+import { addToCollection, getMeta, getPrices, logScans, printsInFamily, recordOwnedPrices, removeFromCollection, type CardRecord, type PriceData } from "../lib/db";
 import { LiveScanGate } from "../lib/liveGate";
 import type { Features, GameKey } from "../lib/match";
 import { cameraFingerprints, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
-import { matchText } from "../lib/scanner";
+import { matchLines, matchText, rawLines } from "../lib/scanner";
 import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
 import { C } from "../lib/theme";
 
@@ -50,6 +53,14 @@ export default function Scan() {
   const [fixing, setFixing] = useState<PendingScan | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const [raw, setRaw] = useState("");
+  const [binder, setBinder] = useState(false);
+  const [gridIdx, setGridIdx] = useState(0);
+  const [binderBusy, setBinderBusy] = useState(false);
+  const [pockets, setPockets] = useState<Pocket[] | null>(null);
+  const [pocketPrices, setPocketPrices] = useState<Map<number, PriceData>>(new Map());
+  const [history, setHistory] = useState(false);
+  const [undo, setUndo] = useState<{ label: string; run: () => void } | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showRawRef = useRef(false);
   showRawRef.current = showRaw;
 
@@ -68,7 +79,7 @@ export default function Scan() {
   const printRefs = useRef(new Map<string, PrintRef<CardRecord>[]>());
   const settings = useRef({ foil, condition, active });
   settings.current = { foil, condition, active };
-  halted.current = paused || !!review || !!fixing;
+  halted.current = paused || !!review || !!fixing || binder || history;
 
   useFocusEffect(
     useCallback(() => {
@@ -108,6 +119,7 @@ export default function Scan() {
   const add = useCallback(async (card: CardRecord, alternatives: CardRecord[], confident: boolean) => {
     const p = await toPending(card, alternatives, confident);
     setPending((xs) => [p, ...xs]);
+    logScans([{ pid: card.pid, game: card.game, finish: p.finish, condition: p.condition }]).catch(() => {});
     Haptics.notificationAsync(confident ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning);
     setStatus({ text: `Added ${card.name}`, tone: confident ? "good" : "warn" });
   }, [toPending]);
@@ -269,14 +281,83 @@ export default function Scan() {
     gate.current.markAdded(card.norm);
   };
 
+  /** Shows an Undo button for a few seconds. */
+  const offerUndo = (label: string, run: () => void) => {
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    setUndo({ label, run });
+    undoTimer.current = setTimeout(() => setUndo(null), 7000);
+  };
+
   const saveAll = async () => {
-    await addToCollection(
-      pending.map((p) => ({ pid: p.card.pid, game: p.card.game, finish: p.finish, condition: p.condition, qty: 1, binder: null })),
-    );
+    const saved = pending;
+    const items = saved.map((p) => ({ pid: p.card.pid, game: p.card.game, finish: p.finish, condition: p.condition, qty: 1, binder: null }));
+    await addToCollection(items);
+    recordOwnedPrices().catch(() => {});
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setStatus({ text: `Saved ${pending.length} card${pending.length === 1 ? "" : "s"} to your collection`, tone: "good" });
+    setStatus({ text: `Saved ${saved.length} card${saved.length === 1 ? "" : "s"} to your collection`, tone: "good" });
     setPending([]);
     gate.current.reset();
+    offerUndo(`Saved ${saved.length} to your collection`, async () => {
+      await removeFromCollection(items);
+      setPending(saved);
+      setStatus({ text: "Save undone", tone: "warn" });
+    });
+  };
+
+  const clearAll = () => {
+    const cleared = pending;
+    setPending([]);
+    gate.current.reset();
+    offerUndo(`Cleared ${cleared.length} card${cleared.length === 1 ? "" : "s"}`, () => setPending((xs) => [...cleared, ...xs]));
+  };
+
+  // ---- binder mode: one photo of a whole page ----
+  const grid = GRIDS[gridIdx];
+  const photoOutput = usePhotoOutput({ targetResolution: CommonResolutions.UHD_4_3, qualityPrioritization: "quality" });
+
+  const shoot = async () => {
+    if (binderBusy) return;
+    setBinderBusy(true);
+    setStatus({ text: "Reading the page…" });
+    try {
+      const file = await photoOutput.capturePhotoToFile({ flashMode: "off" }, {});
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      const text = await PhotoRecognizer({ uri: file.filePath });
+      const cells = splitPockets(rawLines(text), grid);
+      const results = await Promise.all(cells.map((c) => (c.length ? matchLines(c, settings.current.active) : Promise.resolve(null))));
+      const ps: Pocket[] = results.map((r) => {
+        if (!r) return { options: [], chosen: -1, confident: false };
+        const options = dedupe(r.best.map((b) => b.card)).slice(0, 8);
+        const good = r.confident || r.nameConfident;
+        return { options, chosen: good ? 0 : options.length ? 0 : -1, confident: r.confident };
+      });
+      setPocketPrices(await getPrices(ps.flatMap((p) => p.options.map((c) => c.pid))));
+      setPockets(ps);
+      setStatus(null);
+    } catch (e) {
+      setStatus({ text: `Couldn't read that photo: ${(e as Error).message}`, tone: "warn" });
+    } finally {
+      setBinderBusy(false);
+    }
+  };
+
+  const addPockets = async () => {
+    if (!pockets) return;
+    const chosen = pockets.filter((p) => p.chosen >= 0 && p.options[p.chosen]);
+    const scans = await Promise.all(chosen.map((p) => toPending(p.options[p.chosen], p.options, p.confident)));
+    setPending((xs) => [...scans, ...xs]);
+    logScans(scans.map((p) => ({ pid: p.card.pid, game: p.card.game, finish: p.finish, condition: p.condition }))).catch(() => {});
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setPockets(null);
+    setStatus({ text: `Added ${scans.length} cards from the page`, tone: "good" });
+    offerUndo(`Added ${scans.length} from the page`, () => setPending((xs) => xs.filter((x) => !scans.includes(x))));
+  };
+
+  const restoreFromHistory = async (items: (CardRecord & { finish: string; condition: string })[]) => {
+    const scans = await Promise.all(
+      items.map(async (it) => ({ ...(await toPending(it, [], true)), finish: it.finish, condition: it.condition as Condition })),
+    );
+    setPending((xs) => [...scans, ...xs]);
   };
 
   const total = pending.reduce((sum, p) => sum + (priceOf(p.prices, p.finish) ?? 0), 0);
@@ -309,7 +390,7 @@ export default function Scan() {
           style={StyleSheet.absoluteFill}
           device={device}
           isActive={focused && appActive && hasData === true}
-          outputs={[frameOutput]}
+          outputs={binder ? [photoOutput] : [frameOutput]}
           torchMode={torch ? "on" : "off"}
           enableNativeTapToFocusGesture
           enableNativeZoomGesture
@@ -324,7 +405,7 @@ export default function Scan() {
           </View>
           <View style={{ flexDirection: "row", gap: 16, alignItems: "center" }}>
             {pending.length > 0 && (
-              <Pressable onPress={() => { setPending([]); gate.current.reset(); }} hitSlop={8}>
+              <Pressable onPress={clearAll} hitSlop={8}>
                 <Text style={s.dim}>Clear</Text>
               </Pressable>
             )}
@@ -343,10 +424,30 @@ export default function Scan() {
           <Chip on label={condition} onPress={() => setCondition(CONDITIONS[(CONDITIONS.indexOf(condition) + 1) % CONDITIONS.length])} />
           <Chip on={torch} label="Light" onPress={() => setTorch(!torch)} />
           <Chip on={paused} label={paused ? "Paused" : "Pause"} onPress={() => setPaused(!paused)} />
+          <Chip on={binder} label="Binder page" onPress={() => { setBinder(!binder); setStatus(null); }} />
+          {binder && <Chip on label={grid.label} onPress={() => setGridIdx((gridIdx + 1) % GRIDS.length)} />}
+          <Chip label="History" onPress={() => setHistory(true)} />
           <Chip on={showRaw} label="Text" onPress={() => setShowRaw(!showRaw)} />
         </View>
 
         {/* Card guide and live status */}
+        {binder ? (
+          <View style={s.guideWrap}>
+            <View style={[s.page, { aspectRatio: (63 * grid.cols) / (88 * grid.rows) }]} pointerEvents="none">
+              {Array.from({ length: grid.rows }).map((_, r) => (
+                <View key={r} style={{ flex: 1, flexDirection: "row" }}>
+                  {Array.from({ length: grid.cols }).map((__, c) => <View key={c} style={s.pocketGuide} />)}
+                </View>
+              ))}
+            </View>
+            <View style={s.statusBox} pointerEvents="none">
+              <Text style={s.statusText} numberOfLines={2}>{binderBusy ? "Reading the page…" : status?.text ?? `Fit the ${grid.label} page in the frame, then take the photo`}</Text>
+            </View>
+            <Pressable onPress={shoot} disabled={binderBusy} style={[s.shutter, binderBusy && { opacity: 0.4 }]} accessibilityLabel="Take photo of the page">
+              <View style={s.shutterInner} />
+            </Pressable>
+          </View>
+        ) : (
         <View style={s.guideWrap} pointerEvents="none">
           <View ref={guideRef} onLayout={measureGuide} style={[s.guide, status?.tone === "good" && { borderColor: C.good }, status?.tone === "warn" && { borderColor: C.warn }]} />
           <View style={s.statusBox}>
@@ -359,6 +460,16 @@ export default function Scan() {
             <Text style={s.rawText} numberOfLines={10}>{raw}</Text>
           )}
         </View>
+        )}
+
+        {undo && (
+          <View style={s.undoBar}>
+            <Text style={s.undoText} numberOfLines={1}>{undo.label}</Text>
+            <Pressable onPress={() => { undo.run(); setUndo(null); }} hitSlop={10}>
+              <Text style={s.link}>Undo</Text>
+            </Pressable>
+          </View>
+        )}
 
         {/* Scanned list */}
         <View style={s.list}>
@@ -417,12 +528,27 @@ export default function Scan() {
             setFixing(null);
           }}
           onRemove={() => {
-            setPending((xs) => xs.filter((x) => x.key !== fixing.key));
+            const removed = fixing;
+            setPending((xs) => xs.filter((x) => x.key !== removed.key));
             gate.current.reset();
             setFixing(null);
+            offerUndo(`Removed ${removed.card.name}`, () => setPending((xs) => [removed, ...xs]));
           }}
         />
       )}
+
+      {pockets && (
+        <BinderReview
+          pockets={pockets}
+          cols={grid.cols}
+          prices={pocketPrices}
+          foil={foil}
+          onChange={(i, chosen) => setPockets((ps) => ps && ps.map((p, j) => (j === i ? { ...p, chosen, confident: chosen >= 0 ? (chosen === p.chosen ? p.confident : true) : p.confident } : p)))}
+          onAdd={addPockets}
+          onRetake={() => setPockets(null)}
+        />
+      )}
+      {history && <ScanHistory onRestore={restoreFromHistory} onClose={() => setHistory(false)} />}
     </View>
   );
 }
@@ -481,6 +607,12 @@ const s = StyleSheet.create({
   statusBox: { marginTop: 8, backgroundColor: "rgba(0,0,0,0.7)", paddingHorizontal: 12, paddingVertical: 5, borderRadius: 8, alignItems: "center", maxWidth: "90%" },
   statusText: { color: "white", fontWeight: "600" },
   readText: { color: C.dim, fontSize: 11 },
+  page: { height: "80%", borderWidth: 2, borderColor: "rgba(255,255,255,0.75)", borderRadius: 10, overflow: "hidden" },
+  pocketGuide: { flex: 1, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.45)" },
+  shutter: { position: "absolute", bottom: 10, width: 68, height: 68, borderRadius: 34, borderWidth: 4, borderColor: "white", alignItems: "center", justifyContent: "center" },
+  shutterInner: { width: 52, height: 52, borderRadius: 26, backgroundColor: "white" },
+  undoBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, backgroundColor: "#2b3242", paddingHorizontal: 14, paddingVertical: 10 },
+  undoText: { color: C.text, flex: 1 },
   rawText: { color: "#e0e0e0", fontSize: 10, marginTop: 6, backgroundColor: "rgba(0,0,0,0.75)", padding: 6, borderRadius: 6, maxWidth: "90%" },
   list: { height: "30%", backgroundColor: "rgba(20,22,28,0.95)" },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },

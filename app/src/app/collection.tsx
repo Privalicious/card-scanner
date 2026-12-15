@@ -3,22 +3,31 @@ import { CardImage } from "../components/CardImage";
 import { useCallback, useMemo, useState } from "react";
 import { FlatList, Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { money, priceOf, tcgplayerUrl } from "../lib/cards";
-import { getPrices, listCollection, removeCollectionItem, updateCollectionItem, type CardRecord, type CollectionItem, type PriceData } from "../lib/db";
+import {
+  collectionValueHistory, getPrices, listCollection, listWants, removeCollectionItem, updateCollectionItem, updateWant,
+  type CardRecord, type CollectionItem, type PriceData, type WantItem,
+} from "../lib/db";
 import { GAME_LABELS } from "../lib/sync";
 import { C } from "../lib/theme";
 
 type Row = CollectionItem & CardRecord;
 
-// Basic list for now; binders, price history and CSV export come in the next step.
+type Tab = "owned" | "wants";
+
 export default function Collection() {
+  const [tab, setTab] = useState<Tab>("owned");
   const [rows, setRows] = useState<Row[]>([]);
+  const [wants, setWants] = useState<(WantItem & CardRecord)[]>([]);
+  const [history, setHistory] = useState<{ day: string; value: number }[]>([]);
   const [prices, setPrices] = useState<Map<number, PriceData>>(new Map());
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
-    const r = await listCollection();
+    const [r, w, h] = await Promise.all([listCollection(), listWants(), collectionValueHistory()]);
     setRows(r);
-    setPrices(await getPrices([...new Set(r.map((x) => x.pid))]));
+    setWants(w);
+    setHistory(h);
+    setPrices(await getPrices([...new Set([...r.map((x) => x.pid), ...w.map((x) => x.pid)])]));
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -36,13 +45,65 @@ export default function Collection() {
     load();
   };
 
+  const shownWants = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? wants.filter((r) => r.name.toLowerCase().includes(q) || r.setName?.toLowerCase().includes(q)) : wants;
+  }, [wants, query]);
+  const wantTotal = shownWants.reduce((sum, w) => sum + (priceOf(prices.get(w.pid), w.finish) ?? 0) * w.qty, 0);
+
   return (
     <View style={s.page}>
-      <View style={s.summary}>
-        <Text style={s.big}>{money(total)}</Text>
-        <Text style={s.dim}>{count} cards</Text>
+      <View style={s.tabs}>
+        {([["owned", `Collection (${rows.reduce((n, r) => n + r.qty, 0)})`], ["wants", `Want list (${wants.length})`]] as [Tab, string][]).map(([k, label]) => (
+          <Pressable key={k} onPress={() => setTab(k)} style={[s.tab, tab === k && s.tabOn]}>
+            <Text style={[s.tabText, tab === k && { color: C.text, fontWeight: "700" }]}>{label}</Text>
+          </Pressable>
+        ))}
       </View>
-      <TextInput placeholder="Search your collection" placeholderTextColor={C.dim} value={query} onChangeText={setQuery} style={s.input} />
+      {tab === "owned" ? (
+        <View style={s.summary}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" }}>
+            <Text style={s.big}>{money(total)}</Text>
+            <Text style={s.dim}>{count} cards</Text>
+          </View>
+          {!query && <ValueChart points={history} />}
+        </View>
+      ) : (
+        <View style={s.summary}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" }}>
+            <Text style={s.big}>{money(wantTotal)}</Text>
+            <Text style={s.dim}>to buy everything on your list</Text>
+          </View>
+        </View>
+      )}
+      <TextInput placeholder={tab === "owned" ? "Search your collection" : "Search your want list"} placeholderTextColor={C.dim} value={query} onChangeText={setQuery} style={s.input} />
+      {tab === "wants" ? (
+        <FlatList
+          data={shownWants}
+          keyExtractor={(w) => String(w.pid)}
+          ListEmptyComponent={<Text style={[s.dim, { padding: 24, textAlign: "center" }]}>Add cards from Browse with "Add to want list".</Text>}
+          renderItem={({ item: w }) => (
+            <View style={s.row}>
+              <Pressable onPress={() => Linking.openURL(tcgplayerUrl(w.pid))}>
+                <CardImage card={w} width={48} />
+              </Pressable>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={s.name} numberOfLines={1}>{w.name}</Text>
+                <Text style={s.dim} numberOfLines={1}>{GAME_LABELS[w.game]} · {w.setName} · {w.number}</Text>
+                <Text style={s.dim}>{w.finish}</Text>
+              </View>
+              <View style={{ alignItems: "flex-end", gap: 6 }}>
+                <Text style={s.price}>{money(priceOf(prices.get(w.pid), w.finish))}</Text>
+                <View style={s.qty}>
+                  <Pressable onPress={() => updateWant(w.pid, w.qty - 1).then(load)} hitSlop={6}><Text style={s.qtyBtn}>−</Text></Pressable>
+                  <Text style={s.name}>{w.qty}</Text>
+                  <Pressable onPress={() => updateWant(w.pid, w.qty + 1).then(load)} hitSlop={6}><Text style={s.qtyBtn}>+</Text></Pressable>
+                </View>
+              </View>
+            </View>
+          )}
+        />
+      ) : (
       <FlatList
         data={shown}
         keyExtractor={(r) => String(r.id)}
@@ -76,6 +137,36 @@ export default function Collection() {
           </View>
         )}
       />
+      )}
+    </View>
+  );
+}
+
+/** Collection value per day, as simple bars; needs two days of prices to show. */
+function ValueChart({ points }: { points: { day: string; value: number }[] }) {
+  const last = points.slice(-60);
+  if (last.length < 2) {
+    return <Text style={[s.dim, { marginTop: 6 }]}>A value chart appears here once there are two days of prices for your cards.</Text>;
+  }
+  const max = Math.max(...last.map((p) => p.value));
+  const min = Math.min(...last.map((p) => p.value));
+  const first = last[0].value, now = last[last.length - 1].value;
+  const change = first ? (now - first) / first : 0;
+  const floor = min * 0.9;
+  return (
+    <View style={{ marginTop: 8, gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-end", height: 56, gap: 2 }}>
+        {last.map((p) => (
+          <View key={p.day} style={{ flex: 1, height: `${Math.max(4, ((p.value - floor) / Math.max(0.01, max - floor)) * 100)}%`, backgroundColor: C.accent, borderRadius: 2, opacity: 0.85 }} />
+        ))}
+      </View>
+      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+        <Text style={s.dim}>{last[0].day.slice(5)}</Text>
+        <Text style={{ color: change >= 0 ? C.good : C.bad, fontSize: 12, fontWeight: "700" }}>
+          {change >= 0 ? "+" : ""}{money(now - first)} ({Math.round(change * 100)}%) since {last[0].day.slice(5)}
+        </Text>
+        <Text style={s.dim}>{last[last.length - 1].day.slice(5)}</Text>
+      </View>
     </View>
   );
 }
@@ -90,7 +181,11 @@ function Tag({ label, on, onPress }: { label: string; on: boolean; onPress: () =
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg },
-  summary: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", padding: 16 },
+  summary: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10 },
+  tabs: { flexDirection: "row", gap: 8, paddingHorizontal: 12, paddingTop: 10 },
+  tab: { flex: 1, paddingVertical: 9, borderRadius: 10, backgroundColor: C.card, alignItems: "center" },
+  tabOn: { backgroundColor: "#2b3242", borderWidth: 1, borderColor: C.accent },
+  tabText: { color: C.dim, fontSize: 13 },
   big: { color: C.text, fontSize: 26, fontWeight: "700" },
   dim: { color: C.dim, fontSize: 12 },
   input: { backgroundColor: C.card, color: C.text, borderRadius: 8, marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 12, paddingVertical: 8 },

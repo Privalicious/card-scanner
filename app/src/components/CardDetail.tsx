@@ -3,7 +3,7 @@ import { CardImage } from "./CardImage";
 import { useState } from "react";
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { CONDITIONS, finishesFor, money, pickFinish, priceOf, tcgplayerUrl, type Condition } from "../lib/cards";
-import { addToCollection, type CardRecord, type PriceData } from "../lib/db";
+import { addToCollection, addWant, recordOwnedPrices, type CardRecord, type PriceData } from "../lib/db";
 import { GAME_LABELS } from "../lib/sync";
 import { C } from "../lib/theme";
 
@@ -13,11 +13,19 @@ export function CardDetail({ card, prices, onClose }: { card: CardRecord; prices
   const [condition, setCondition] = useState<Condition>("NM");
   const [qty, setQty] = useState(1);
   const [added, setAdded] = useState(0);
+  const [wanted, setWanted] = useState(false);
 
   const add = async () => {
     await addToCollection([{ pid: card.pid, game: card.game, finish, condition, qty, binder: null }]);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setAdded((n) => n + qty);
+    recordOwnedPrices().catch(() => {});
+  };
+
+  const want = async () => {
+    await addWant(card.pid, card.game, finish);
+    Haptics.selectionAsync();
+    setWanted(true);
   };
 
   return (
@@ -62,6 +70,9 @@ export function CardDetail({ card, prices, onClose }: { card: CardRecord; prices
             </Pressable>
           </View>
           {added > 0 && <Text style={{ color: C.good }}>Added {added} to your collection</Text>}
+          <Pressable onPress={want} style={[s.btn, { backgroundColor: C.card, alignItems: "center" }]}>
+            <Text style={s.btnText}>{wanted ? "On your want list ✓" : "Add to want list"}</Text>
+          </Pressable>
 
           <View style={[s.row, { justifyContent: "space-between", marginTop: 8 }]}>
             <Pressable onPress={() => Linking.openURL(tcgplayerUrl(card.pid))}><Text style={s.link}>View on TCGplayer</Text></Pressable>

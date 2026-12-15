@@ -12,7 +12,7 @@ export interface ScanResult {
   features: Features;
 }
 
-function rawLines(result: Text): RawLine[] {
+export function rawLines(result: Text): RawLine[] {
   return result.blocks
     .flatMap((b) => b.lines)
     .filter((l) => l.lineFrame && l.lineText)
@@ -31,7 +31,12 @@ export async function matchText(result: Text, games: GameKey[]): Promise<ScanRes
 }
 
 async function match(result: Text, games: GameKey[]): Promise<ScanResult | null> {
-  const options = layouts(rawLines(result)).map(extractFeatures);
+  return matchLines(rawLines(result), games);
+}
+
+/** Identifies one card from its recognized text lines. */
+export async function matchLines(lines: RawLine[], games: GameKey[]): Promise<ScanResult | null> {
+  const options = layouts(lines).map(extractFeatures);
   if (!options.length) return null;
 
   // One database lookup covering every reading direction

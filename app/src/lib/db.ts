@@ -45,6 +45,18 @@ const MIGRATIONS = [
   ALTER TABLE cards ADD COLUMN ctype TEXT;
   CREATE TABLE moves (pid INTEGER NOT NULL, finish TEXT NOT NULL, prev REAL NOT NULL, PRIMARY KEY (pid, finish));
   `,
+  // Want list, and every scan for history and undo
+  `
+  CREATE TABLE wants (
+    pid INTEGER PRIMARY KEY, game TEXT NOT NULL, finish TEXT NOT NULL, qty INTEGER NOT NULL DEFAULT 1,
+    added_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE scan_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER NOT NULL, game TEXT NOT NULL,
+    finish TEXT NOT NULL, condition TEXT NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX scan_log_at ON scan_log (at);
+  `,
 ];
 
 async function open() {
@@ -334,4 +346,100 @@ export async function replacePrints(prints: Record<string, number[]>) {
       );
     }
   });
+}
+
+// ---- collection extras ----
+
+/** Takes cards back out of the collection (undo of an add): lowers quantities, removing rows that reach 0. */
+export async function removeFromCollection(items: { pid: number; finish: string; condition: string; qty: number; binder: string | null }[]) {
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    for (const it of items) {
+      const row = await db.getFirstAsync<{ id: number; qty: number }>(
+        "SELECT id, qty FROM collection WHERE pid = ? AND finish = ? AND condition = ? AND IFNULL(binder,'') = IFNULL(?, '') ORDER BY id DESC",
+        it.pid, it.finish, it.condition, it.binder,
+      );
+      if (!row) continue;
+      if (row.qty > it.qty) await db.runAsync("UPDATE collection SET qty = qty - ? WHERE id = ?", it.qty, row.id);
+      else await db.runAsync("DELETE FROM collection WHERE id = ?", row.id);
+    }
+  });
+}
+
+/** Total market value of what you own now, on each day prices were saved. */
+export async function collectionValueHistory(): Promise<{ day: string; value: number }[]> {
+  const db = await getDb();
+  return db.getAllAsync<{ day: string; value: number }>(
+    `SELECT ph.day AS day, SUM(IFNULL(ph.market, ph.low) * col.qty) AS value
+     FROM collection col JOIN price_history ph ON ph.pid = col.pid AND ph.finish = col.finish
+     GROUP BY ph.day ORDER BY ph.day`,
+  );
+}
+
+/** Saves today's price for the cards you own (the daily sync does this too). */
+export async function recordOwnedPrices() {
+  const asOf = await getMeta("pricesAsOf");
+  if (!asOf) return;
+  const day = asOf.slice(0, 10);
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ pid: number; data: string }>(
+    "SELECT p.pid, p.data FROM prices p WHERE p.pid IN (SELECT DISTINCT pid FROM collection)",
+  );
+  await db.withTransactionAsync(async () => {
+    for (const r of rows) {
+      for (const [finish, [low, market]] of Object.entries(JSON.parse(r.data) as PriceData)) {
+        await db.runAsync("INSERT OR IGNORE INTO price_history (pid, finish, day, market, low) VALUES (?,?,?,?,?)", r.pid, finish, day, market, low);
+      }
+    }
+  });
+}
+
+export interface WantItem { pid: number; game: GameKey; finish: string; qty: number; added_at: string }
+
+export async function addWant(pid: number, game: GameKey, finish: string) {
+  const db = await getDb();
+  await db.runAsync(
+    "INSERT INTO wants (pid, game, finish, qty) VALUES (?,?,?,1) ON CONFLICT(pid) DO UPDATE SET qty = qty + 1, finish = excluded.finish",
+    pid, game, finish,
+  );
+}
+
+export async function listWants(): Promise<(WantItem & CardRecord)[]> {
+  const db = await getDb();
+  return db.getAllAsync(
+    `SELECT w.*, c.name, c.norm, c.number, c.num_key AS numKey, c.rarity, c.scry, s.abbr AS setAbbr, s.name AS setName
+     FROM wants w JOIN cards c ON c.pid = w.pid LEFT JOIN sets s ON s.id = c.set_id ORDER BY w.added_at DESC`,
+  );
+}
+
+export async function updateWant(pid: number, qty: number) {
+  const db = await getDb();
+  if (qty <= 0) await db.runAsync("DELETE FROM wants WHERE pid = ?", pid);
+  else await db.runAsync("UPDATE wants SET qty = ? WHERE pid = ?", qty, pid);
+}
+
+// ---- scan history ----
+
+export async function logScans(items: { pid: number; game: GameKey; finish: string; condition: string }[]) {
+  if (!items.length) return;
+  const db = await getDb();
+  await db.runAsync(
+    `INSERT INTO scan_log (pid, game, finish, condition) VALUES ${items.map(() => "(?,?,?,?)").join(",")}`,
+    items.flatMap((i) => [i.pid, i.game, i.finish, i.condition]),
+  );
+  // Keep the last 2,000 scans
+  await db.runAsync("DELETE FROM scan_log WHERE id <= (SELECT MAX(id) FROM scan_log) - 2000");
+}
+
+export interface ScanLogItem { id: number; pid: number; game: GameKey; finish: string; condition: string; at: string }
+
+export async function listScanLog(limit = 300): Promise<(ScanLogItem & CardRecord)[]> {
+  const db = await getDb();
+  return db.getAllAsync(
+    `SELECT l.id, l.pid, l.game, l.finish, l.condition, l.at, c.name, c.norm, c.number, c.num_key AS numKey, c.rarity, c.scry,
+            s.abbr AS setAbbr, s.name AS setName, s.released
+     FROM scan_log l JOIN cards c ON c.pid = l.pid LEFT JOIN sets s ON s.id = c.set_id
+     ORDER BY l.id DESC LIMIT ?`,
+    limit,
+  );
 }
