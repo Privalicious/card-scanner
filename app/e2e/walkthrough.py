@@ -19,8 +19,18 @@ step_no = 0
 failures = []
 
 
-def adb(*args, check=False, binary=False):
-    r = subprocess.run(["adb", *args], capture_output=True, check=check)
+slow_dumps = 0
+
+
+def adb(*args, check=False, binary=False, timeout=45):
+    """Runs adb; a call that hangs (uiautomator waits for the screen to go idle) gives up after `timeout` seconds."""
+    global slow_dumps
+    try:
+        r = subprocess.run(["adb", *args], capture_output=True, check=check, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        slow_dumps += 1
+        print(f"!! adb {' '.join(args[:3])} timed out after {timeout}s", flush=True)
+        return b"" if binary else ""
     return r.stdout if binary else r.stdout.decode(errors="replace")
 
 
@@ -110,7 +120,7 @@ def shot(name):
     with open(path, "wb") as f:
         f.write(adb("exec-out", "screencap", "-p", binary=True))
     alive = adb("shell", "pidof", PKG).strip()
-    print(f"[{step_no:02d}] {name}{'' if alive else '  (APP NOT RUNNING)'}")
+    print(f"[{step_no:02d}] {name}{'' if alive else '  (APP NOT RUNNING)'}", flush=True)
     if not alive:
         failures.append(f"app not running at step {name}")
 
