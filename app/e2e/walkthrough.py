@@ -124,6 +124,7 @@ shot("first-open")
 # Download Riftbound and Pokémon card data
 tab("Settings")
 time.sleep(2)
+swipe_up()  # the look picker sits above the games
 tap(r"^Riftbound$")
 tap(r"^Pok")
 shot("card-data")
