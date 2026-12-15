@@ -1,6 +1,6 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { createBinder, listBinders, type Binder } from "../lib/db";
 import { C } from "../lib/theme";
 
@@ -33,6 +33,7 @@ export function BinderPicker({ current, title = "Choose a binder", onPick, onClo
 
   return (
     <Modal transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <Pressable style={s.backdrop} onPress={onClose}>
         <Pressable style={s.sheet} onPress={() => {}}>
           <Text style={s.title}>{title}</Text>
@@ -57,6 +58,7 @@ export function BinderPicker({ current, title = "Choose a binder", onPick, onClo
           </View>
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

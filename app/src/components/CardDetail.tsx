@@ -27,6 +27,7 @@ export function CardDetail({ cards, index, prices, onClose }: {
 }) {
   const { width } = useWindowDimensions();
   const [at, setAt] = useState(index);
+  const [pageH, setPageH] = useState(0);
   const onViewable = useRef(({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
     const v = viewableItems[0];
     if (v?.index != null) setAt(v.index);
@@ -43,6 +44,8 @@ export function CardDetail({ cards, index, prices, onClose }: {
           <View style={{ width: 26 }} />
         </View>
         <FlatList
+          style={{ flex: 1 }}
+          onLayout={(e) => setPageH(e.nativeEvent.layout.height)}
           data={cards}
           horizontal
           pagingEnabled
@@ -55,7 +58,7 @@ export function CardDetail({ cards, index, prices, onClose }: {
           maxToRenderPerBatch={2}
           onViewableItemsChanged={onViewable}
           viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
-          renderItem={({ item }) => <CardPage card={item} width={width} known={prices?.get(item.pid)} />}
+          renderItem={({ item }) => <CardPage card={item} width={width} height={pageH} known={prices?.get(item.pid)} />}
         />
       </SafeAreaView>
     </Modal>
@@ -64,7 +67,7 @@ export function CardDetail({ cards, index, prices, onClose }: {
 
 const LEGAL_COLORS: Record<string, string> = { legal: C.good, banned: C.bad, restricted: C.warn, "not legal": C.line };
 
-const CardPage = memo(function CardPage({ card, width, known }: { card: CardRecord; width: number; known?: PriceData }) {
+const CardPage = memo(function CardPage({ card, width, height, known }: { card: CardRecord; width: number; height: number; known?: PriceData }) {
   const [prices, setPrices] = useState<PriceData | undefined>(known);
   const [details, setDetails] = useState<CardDetails | null | undefined>(undefined);
   const [finish, setFinish] = useState(pickFinish(known, false));
@@ -104,7 +107,8 @@ const CardPage = memo(function CardPage({ card, width, known }: { card: CardReco
 
   const imgW = Math.min(width - 96, 320);
   return (
-    <ScrollView style={{ width }} contentContainerStyle={s.content}>
+    // Each page scrolls on its own, so it needs the pager's height
+    <ScrollView style={{ width, height: height || undefined }} contentContainerStyle={s.content} nestedScrollEnabled>
       <View style={{ alignItems: "center" }}>
         <CardImage card={card} width={imgW} size="large" style={{ borderRadius: 12 }} />
       </View>

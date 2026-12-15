@@ -420,6 +420,10 @@ export default function Scan() {
           <View>
             <Text style={s.tallyBig}>{money(total)}</Text>
             <Text style={s.dim}>{pending.length} card{pending.length === 1 ? "" : "s"} scanned</Text>
+            <Pressable onPress={() => setPickBinder(true)} hitSlop={8} style={s.target} accessibilityLabel="Choose binder to save to">
+              <MaterialCommunityIcons name="folder-outline" size={13} color={C.accent} />
+              <Text style={s.targetText} numberOfLines={1}>{saveBinder ? `Into ${saveBinder}` : "No binder"} ▾</Text>
+            </Pressable>
           </View>
           <View style={{ flexDirection: "row", gap: 16, alignItems: "center" }}>
             {pending.length > 0 && (
@@ -443,13 +447,12 @@ export default function Scan() {
           <Chip on label={condition} onPress={() => setCondition(CONDITIONS[(CONDITIONS.indexOf(condition) + 1) % CONDITIONS.length])} />
         </ScrollView>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipScroll} contentContainerStyle={s.topRow}>
-          <Chip icon="folder-outline" on={!!saveBinder} label={saveBinder ?? "No binder"} onPress={() => setPickBinder(true)} />
-          <Chip icon="flashlight" on={torch} label="Light" onPress={() => setTorch(!torch)} />
-          <Chip icon="pause" on={paused} label={paused ? "Paused" : "Pause"} onPress={() => setPaused(!paused)} />
+          <Chip icon="flashlight" on={torch} label="Light" iconOnly onPress={() => setTorch(!torch)} />
+          <Chip icon={paused ? "play" : "pause"} on={paused} label={paused ? "Paused" : "Pause"} iconOnly={!paused} onPress={() => setPaused(!paused)} />
           <Chip icon="book-open-page-variant-outline" on={binder} label="Binder page" onPress={() => { setBinder(!binder); setStatus(null); }} />
           {binder && <Chip on label={grid.label} onPress={() => setGridIdx((gridIdx + 1) % GRIDS.length)} />}
           <Chip icon="history" label="History" onPress={() => setHistory(true)} />
-          <Chip icon="text-recognition" on={showRaw} label="Text" onPress={() => setShowRaw(!showRaw)} />
+          <Chip icon="text-recognition" on={showRaw} label="Show text read" iconOnly onPress={() => setShowRaw(!showRaw)} />
         </ScrollView>
 
         {/* Card guide and live status */}
@@ -607,11 +610,11 @@ function dedupe(cards: CardRecord[]) {
 
 type IconName = ComponentProps<typeof MaterialCommunityIcons>["name"];
 
-function Chip({ label, on, icon, onPress }: { label: string; on?: boolean; icon?: IconName; onPress: () => void }) {
+function Chip({ label, on, icon, iconOnly, onPress }: { label: string; on?: boolean; icon?: IconName; iconOnly?: boolean; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={[s.chip, on && s.chipOn]} hitSlop={4} accessibilityLabel={label}>
-      {icon && <MaterialCommunityIcons name={icon} size={15} color="white" />}
-      <Text style={s.chipText} numberOfLines={1}>{label}</Text>
+    <Pressable onPress={onPress} style={[s.chip, on && s.chipOn, iconOnly && { paddingHorizontal: 10 }]} hitSlop={4} accessibilityLabel={label}>
+      {icon && <MaterialCommunityIcons name={icon} size={iconOnly ? 17 : 15} color="white" />}
+      {!iconOnly && <Text style={s.chipText} numberOfLines={1}>{label}</Text>}
     </Pressable>
   );
 }
@@ -658,6 +661,8 @@ const s = StyleSheet.create({
   flashImg: { borderRadius: 10, borderWidth: 3 },
   flashName: { color: "white", fontWeight: "700", fontSize: 16 },
   flashPrice: { color: C.good, fontWeight: "700" },
+  target: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 2, maxWidth: 190 },
+  targetText: { color: C.accent, fontSize: 12, fontWeight: "600" },
   undoBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, backgroundColor: "#2b3242", paddingHorizontal: 14, paddingVertical: 10 },
   undoText: { color: C.text, flex: 1 },
   rawText: { color: "#e0e0e0", fontSize: 10, marginTop: 6, backgroundColor: "rgba(0,0,0,0.75)", padding: 6, borderRadius: 6, maxWidth: "90%" },

@@ -3,7 +3,7 @@ import { useFocusEffect } from "expo-router";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useCallback, useMemo, useState } from "react";
-import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { BinderPicker } from "../components/BinderPicker";
 import { CardDetail } from "../components/CardDetail";
 import { CardImage } from "../components/CardImage";
@@ -290,6 +290,7 @@ function ManageBinder({ name, onClose, onDone }: { name: string; onClose: () => 
   const [confirm, setConfirm] = useState(false);
   return (
     <Modal transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <Pressable style={s.backdrop} onPress={onClose}>
         <Pressable style={s.dialog} onPress={() => {}}>
           <Text style={s.dialogTitle}>Binder</Text>
@@ -305,6 +306,7 @@ function ManageBinder({ name, onClose, onDone }: { name: string; onClose: () => 
           </Pressable>
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

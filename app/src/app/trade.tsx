@@ -2,7 +2,7 @@ import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import * as Haptics from "expo-haptics";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { CardImage } from "../components/CardImage";
 import { finishesFor, money, pickFinish } from "../lib/cards";
 import {
@@ -232,6 +232,7 @@ function AddSheet({ side, onPick, onClose }: { side: TradeSide; onPick: (c: Card
 
   return (
     <Modal animationType="slide" transparent onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <View style={s.backdrop}>
         <View style={s.sheet}>
           <View style={s.sideHead}>
@@ -265,6 +266,7 @@ function AddSheet({ side, onPick, onClose }: { side: TradeSide; onPick: (c: Card
           />
         </View>
       </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
