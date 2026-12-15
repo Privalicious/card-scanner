@@ -64,6 +64,10 @@ const MIGRATIONS = [
   CREATE TABLE details (game TEXT NOT NULL, idx INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (game, idx));
   CREATE TABLE card_details (pid INTEGER PRIMARY KEY, game TEXT NOT NULL, idx INTEGER NOT NULL);
   `,
+  // What you paid per copy, for profit
+  `
+  ALTER TABLE collection ADD COLUMN paid REAL;
+  `,
 ];
 
 async function open() {
@@ -230,9 +234,11 @@ export interface CollectionItem {
   for_sale: number;
   binder: string | null;
   added_at: string;
+  /** Price paid per copy, if entered */
+  paid?: number | null;
 }
 
-export async function addToCollection(items: Omit<CollectionItem, "id" | "added_at" | "for_trade" | "for_sale">[]) {
+export async function addToCollection(items: Omit<CollectionItem, "id" | "added_at" | "for_trade" | "for_sale" | "paid">[]) {
   const db = await getDb();
   await db.withTransactionAsync(async () => {
     for (const it of items) {
@@ -261,13 +267,13 @@ export async function listCollection(): Promise<(CollectionItem & CardRecord)[]>
   );
 }
 
-export async function updateCollectionItem(id: number, patch: Partial<Pick<CollectionItem, "qty" | "for_trade" | "for_sale" | "finish" | "condition">>) {
+export async function updateCollectionItem(id: number, patch: Partial<Pick<CollectionItem, "qty" | "for_trade" | "for_sale" | "finish" | "condition" | "paid">>) {
   const db = await getDb();
   const keys = Object.keys(patch) as (keyof typeof patch)[];
   if (!keys.length) return;
   await db.runAsync(
     `UPDATE collection SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`,
-    [...keys.map((k) => patch[k] as number | string), id],
+    [...keys.map((k) => (patch[k] ?? null) as number | string | null), id],
   );
 }
 

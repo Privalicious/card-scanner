@@ -64,7 +64,7 @@ export function BinderReview({ pockets, cols, prices, foil, onChange, onAdd, onR
             })}
           </ScrollView>
           <View style={{ flexDirection: "row", gap: 10 }}>
-            <Pressable onPress={onRetake} style={[s.btn, { backgroundColor: C.card, flex: 1 }]}><Text style={s.btnText}>Retake</Text></Pressable>
+            <Pressable onPress={onRetake} style={[s.btn, { backgroundColor: C.card, flex: 1 }]}><Text style={[s.btnText, { color: C.text }]}>Retake</Text></Pressable>
             <Pressable onPress={onAdd} disabled={!chosen.length} style={[s.btn, { flex: 2 }, !chosen.length && { opacity: 0.4 }]}>
               <Text style={s.btnText}>Add {chosen.length} to list</Text>
             </Pressable>
@@ -89,7 +89,7 @@ export function BinderReview({ pockets, cols, prices, foil, onChange, onAdd, onR
                 {!pockets[picking].options.length && <Text style={s.dim}>Nothing could be read in this pocket. Scan it on its own instead.</Text>}
               </ScrollView>
               <Pressable onPress={() => { onChange(picking, -1); setPicking(null); }} style={[s.btn, { backgroundColor: C.card }]}>
-                <Text style={s.btnText}>Skip this pocket</Text>
+                <Text style={[s.btnText, { color: C.text }]}>Skip this pocket</Text>
               </Pressable>
             </View>
           </View>

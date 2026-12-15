@@ -15,6 +15,7 @@ import {
   type Binder, type CardRecord, type CollectionItem, type PriceData, type WantItem,
 } from "../lib/db";
 import { GAME_LABELS } from "../lib/sync";
+import { parsePrice, profitOf } from "../lib/profit";
 import { FoilCard } from "../components/Themed";
 import { C, display, L, label, themed } from "../lib/theme";
 
@@ -37,6 +38,7 @@ export default function Collection() {
   const [moving, setMoving] = useState<Row | null>(null);
   const [managing, setManaging] = useState<string | null>(null);
   const [newBinder, setNewBinder] = useState(false);
+  const [paying, setPaying] = useState<Row | null>(null);
 
   const load = useCallback(async () => {
     const [r, w, h, b] = await Promise.all([listCollection(), listWants(), collectionValueHistory(), listBinders()]);
@@ -62,6 +64,7 @@ export default function Collection() {
   const value = (r: Row) => (priceOf(prices.get(r.pid), r.finish) ?? 0) * r.qty;
   const total = shown.reduce((sum, r) => sum + value(r), 0);
   const count = shown.reduce((sum, r) => sum + r.qty, 0);
+  const profit = profitOf(shown, (r) => priceOf(prices.get(r.pid), r.finish));
   const allCount = rows.reduce((n, r) => n + r.qty, 0);
   const looseCount = rows.filter((r) => !r.binder).reduce((n, r) => n + r.qty, 0);
 
@@ -118,6 +121,14 @@ export default function Collection() {
               <Text style={s.big}>{money(total)}</Text>
               <Text style={s.dim}>{count} card{count === 1 ? "" : "s"}</Text>
             </View>
+            {profit.copies > 0 && (
+              <Text style={[s.dim, { marginTop: 2 }]}>
+                Paid {money(profit.paid)} for {profit.copies} card{profit.copies === 1 ? "" : "s"} ·{" "}
+                <Text style={{ color: profit.gain >= 0 ? C.good : C.bad, fontWeight: "700" }}>
+                  {profit.gain >= 0 ? "▲ +" : "▼ −"}{money(Math.abs(profit.gain))} {profit.gain >= 0 ? "profit" : "loss"}
+                </Text>
+              </Text>
+            )}
             {shelf.kind === "all" && !query && <DayChange points={history} />}
             {shelf.kind === "all" && !query && <ValueChart points={history} />}
           </FoilCard>
@@ -230,6 +241,7 @@ export default function Collection() {
                 <View style={s.tags}>
                   <Tag on={!!r.for_trade} label="Trade" onPress={() => patch(r, { for_trade: r.for_trade ? 0 : 1 })} />
                   <Tag on={!!r.for_sale} label="Sale" onPress={() => patch(r, { for_sale: r.for_sale ? 0 : 1 })} />
+                  <Tag on={r.paid != null} label={r.paid != null ? `Paid ${money(r.paid)}` : "Paid?"} onPress={() => setPaying(r)} />
                   <Pressable onPress={() => setMoving(r)} style={[s.tag, { flexDirection: "row", gap: 3, alignItems: "center", maxWidth: 140 }]} hitSlop={4}>
                     <MaterialCommunityIcons name="folder-outline" size={12} color={C.text} />
                     <Text style={{ color: C.text, fontSize: 11 }} numberOfLines={1}>{r.binder ?? "Binder"}</Text>
@@ -270,6 +282,14 @@ export default function Collection() {
           onClose={() => setNewBinder(false)}
         />
       )}
+      {paying && (
+        <PaidDialog
+          row={paying}
+          now={priceOf(prices.get(paying.pid), paying.finish)}
+          onClose={() => setPaying(null)}
+          onSave={async (paid) => { const r = paying; setPaying(null); await patch(r, { paid }); }}
+        />
+      )}
       {managing && (
         <ManageBinder
           name={managing}
@@ -282,6 +302,45 @@ export default function Collection() {
         />
       )}
     </View>
+  );
+}
+
+/** Enter what you paid per copy; blank clears it. */
+function PaidDialog({ row, now, onClose, onSave }: { row: Row; now: number | null | undefined; onClose: () => void; onSave: (paid: number | null) => void }) {
+  const [text, setText] = useState(row.paid != null ? row.paid.toFixed(2) : "");
+  const value = parsePrice(text);
+  const gain = value != null && now != null ? now - value : null;
+  return (
+    <Modal transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <Pressable style={s.backdrop} onPress={onClose}>
+        <Pressable style={s.dialog} onPress={() => {}}>
+          <Text style={s.dialogTitle}>What did you pay?</Text>
+          <Text style={s.dim}>{row.name} · {row.finish} · per copy{row.qty > 1 ? ` (you have ${row.qty})` : ""}</Text>
+          <TextInput
+            value={text}
+            onChangeText={setText}
+            placeholder="0.00"
+            placeholderTextColor={C.dim}
+            keyboardType="decimal-pad"
+            style={[s.input, { flex: 0, marginHorizontal: 0 }]}
+            autoFocus
+            selectTextOnFocus
+            accessibilityLabel="Price paid per copy"
+          />
+          {gain != null && (
+            <Text style={{ color: gain >= 0 ? C.good : C.bad, fontWeight: "700" }}>
+              Worth {money(now)} now: {gain >= 0 ? "▲ +" : "▼ −"}{money(Math.abs(gain))} each
+            </Text>
+          )}
+          {value === undefined && <Text style={{ color: C.warn }}>Type a price like 4.50</Text>}
+          <Pressable disabled={value === undefined} onPress={() => value !== undefined && onSave(value)} style={[s.btn, value === undefined && { opacity: 0.4 }]}>
+            <Text style={s.btnText}>{value === null ? "Clear price paid" : "Save"}</Text>
+          </Pressable>
+        </Pressable>
+      </Pressable>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 
@@ -303,7 +362,7 @@ function ManageBinder({ name, onClose, onDone }: { name: string; onClose: () => 
             onPress={async () => { if (!confirm) return setConfirm(true); await deleteBinder(name); onDone(null); }}
             style={[s.btn, { backgroundColor: confirm ? C.bad : C.card }]}
           >
-            <Text style={s.btnText}>{confirm ? "Tap again to delete (cards stay in your collection)" : "Delete binder"}</Text>
+            <Text style={[s.btnText, { color: confirm ? "#fff" : C.text }]}>{confirm ? "Tap again to delete (cards stay in your collection)" : "Delete binder"}</Text>
           </Pressable>
         </Pressable>
       </Pressable>

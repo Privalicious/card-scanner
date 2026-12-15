@@ -21,6 +21,7 @@ import type { Features, GameKey } from "../lib/match";
 import { artMargin, cameraFingerprints, MIN_MARGIN, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
 import { matchLines, matchText, rawLines } from "../lib/scanner";
 import { insideGuide } from "../lib/ocrLayout";
+import { loadSellThreshold, sellSort } from "../lib/sell";
 import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
 import { GradButton, frameBorder } from "../components/Themed";
 import { C, display, L, label, themed } from "../lib/theme";
@@ -66,6 +67,9 @@ export default function Scan() {
   const [status, setStatus] = useState<{ text: string; read?: string; tone?: "good" | "warn" } | null>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [pending, setPending] = useState<PendingScan[]>([]);
+  // Sell sorter: show everything, only cards worth listing, or only bulk
+  const [sellView, setSellView] = useState<"all" | "list" | "bulk">("all");
+  const [sellAt, setSellAt] = useState(1);
   const [fixing, setFixing] = useState<PendingScan | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const [raw, setRaw] = useState("");
@@ -108,6 +112,7 @@ export default function Scan() {
       const sub = AppState.addEventListener("change", (s) => setAppActive(s === "active"));
       (async () => {
         loadFeedback().catch(() => {});
+        loadSellThreshold().then(setSellAt).catch(() => {});
         // The binder scans are saved to, if it still exists
         const sb = await getMeta("scanBinder");
         setSaveBinder(sb && (await listBinders()).some((b) => b.name === sb) ? sb : null);
@@ -406,6 +411,8 @@ export default function Scan() {
   };
 
   const total = pending.reduce((sum, p) => sum + (priceOf(p.prices, p.finish) ?? 0), 0);
+  const sorted = sellSort(pending, (p) => priceOf(p.prices, p.finish), sellAt);
+  const shown = sellView === "list" ? sorted.list : sellView === "bulk" ? sorted.bulk : pending;
 
   if (!hasPermission) {
     return (
@@ -536,8 +543,22 @@ export default function Scan() {
 
         {/* Scanned list */}
         <View style={[s.list, binder && { height: 0 }]}>
+          {pending.length > 0 && (
+            <View style={s.sellBar}>
+              {([
+                ["all", `All ${pending.length}`],
+                ["list", `To list ${sorted.list.length} · ${money(sorted.listTotal)}`],
+                ["bulk", `Bulk ${sorted.bulk.length} · ${money(sorted.bulkTotal)}`],
+              ] as const).map(([k, text]) => (
+                <Pressable key={k} onPress={() => setSellView(k)} hitSlop={6} accessibilityLabel={`Show ${k}`}
+                  style={[s.sellChip, sellView === k && s.sellOn]}>
+                  <Text style={[s.sellText, sellView === k && { color: C.onAccent }]} numberOfLines={1}>{text}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
           <FlatList
-            data={pending}
+            data={shown}
             keyExtractor={(p) => p.key}
             ListEmptyComponent={<Text style={[s.dim, { padding: 12, textAlign: "center" }]}>Scanned cards show up here</Text>}
             renderItem={({ item }) => (
@@ -694,6 +715,10 @@ const s = themed(() => StyleSheet.create({
   targetText: { color: C.accent, fontSize: 12, fontWeight: "600" },
   undoBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, backgroundColor: C.raised, paddingHorizontal: 14, paddingVertical: 10 },
   undoText: { color: C.text, flex: 1 },
+  sellBar: { flexDirection: "row", gap: 6, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 4 },
+  sellChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: L.pill, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, flexShrink: 1 },
+  sellOn: { backgroundColor: C.accent, borderColor: C.accent },
+  sellText: { color: C.dim, fontSize: 12, fontWeight: "600" },
   rawText: { color: "#e0e0e0", fontSize: 10, marginTop: 6, backgroundColor: "rgba(0,0,0,0.75)", padding: 6, borderRadius: 6, maxWidth: "90%" },
   list: { height: "30%", backgroundColor: C.bg, borderTopLeftRadius: Math.min(L.radius, 22), borderTopRightRadius: Math.min(L.radius, 22), overflow: "hidden" },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },

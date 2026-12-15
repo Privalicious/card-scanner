@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { DEFAULT_FEEDBACK, loadFeedback, saveFeedback, scanFeedback, type FeedbackPrefs } from "../lib/feedback";
 import { storedCounts } from "../lib/db";
+import { DEFAULT_SELL_THRESHOLD, loadSellThreshold, saveSellThreshold, SELL_THRESHOLDS } from "../lib/sell";
 import type { GameKey } from "../lib/match";
 import { ALL_GAMES, enabledGames, GAME_LABELS, lastSync, setEnabledGames, sync } from "../lib/sync";
 import { LinearGradient } from "expo-linear-gradient";
@@ -15,6 +16,8 @@ export default function Settings() {
   const [info, setInfo] = useState<{ pricesAsOf: string | null; checkedAt: string | null }>({ pricesAsOf: null, checkedAt: null });
 
   const [fb, setFb] = useState<FeedbackPrefs>(DEFAULT_FEEDBACK);
+  const [sellAt, setSellAt] = useState(DEFAULT_SELL_THRESHOLD);
+  useEffect(() => { loadSellThreshold().then(setSellAt).catch(() => {}); }, []);
   const [counts, setCounts] = useState<Record<string, { cards: number; sets: number }>>({});
 
   const refreshInfo = useCallback(async () => {
@@ -91,6 +94,17 @@ export default function Settings() {
       <Setting label="Beep" detail="One high beep when sure, two low beeps when you should check the printing" on={fb.sound} onPress={() => setFeedback({ sound: !fb.sound })} />
       <Setting label="Vibrate" on={fb.vibrate} onPress={() => setFeedback({ vibrate: !fb.vibrate })} />
       <Setting label="Show the card" detail="The scanned card appears big for a moment" on={fb.flash} onPress={() => setFeedback({ flash: !fb.flash })} />
+
+      <Text style={[s.h, { marginTop: 20 }]}>Selling</Text>
+      <Text style={s.dim}>Cards worth at least this much go in "To list"; the rest are bulk.</Text>
+      <View style={s.row}>
+        {SELL_THRESHOLDS.map((v) => (
+          <Pressable key={v} onPress={() => { setSellAt(v); saveSellThreshold(v).catch(() => {}); }}
+            style={[s.chip, sellAt === v && s.chipOn]} accessibilityLabel={`List cards from $${v}`}>
+            <Text style={s.chipText}>${v < 1 ? v.toFixed(2) : v}</Text>
+          </Pressable>
+        ))}
+      </View>
 
       <Text style={[s.dim, { marginTop: 24 }]}>
         Japanese Pokémon cards are listed by TCGplayer under their English names. Cards in other languages are found by

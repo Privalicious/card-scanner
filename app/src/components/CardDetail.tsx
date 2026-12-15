@@ -150,7 +150,7 @@ const CardPage = memo(function CardPage({ card, width, height, known }: { card: 
       </View>
       {added > 0 && <Text style={{ color: C.good }}>Added {added} to {binder ?? "your collection"}</Text>}
       <Pressable onPress={want} style={[s.btn, { backgroundColor: C.card, alignItems: "center" }]}>
-        <Text style={s.btnText}>{wanted ? "On your want list ✓" : "Add to want list"}</Text>
+        <Text style={[s.btnText, { color: C.text }]}>{wanted ? "On your want list ✓" : "Add to want list"}</Text>
       </Pressable>
 
       {details?.legal && (
