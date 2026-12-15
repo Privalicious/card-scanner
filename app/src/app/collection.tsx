@@ -1,47 +1,83 @@
+import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useFocusEffect } from "expo-router";
-import { CardImage } from "../components/CardImage";
-import { useCallback, useMemo, useState } from "react";
-import { FlatList, Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { money, priceOf, tcgplayerUrl } from "../lib/cards";
-import {
-  collectionValueHistory, getPrices, listCollection, listWants, removeCollectionItem, updateCollectionItem, updateWant,
-  type CardRecord, type CollectionItem, type PriceData, type WantItem,
-} from "../lib/db";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
+import { useCallback, useMemo, useState } from "react";
+import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { BinderPicker } from "../components/BinderPicker";
+import { CardDetail } from "../components/CardDetail";
+import { CardImage } from "../components/CardImage";
+import { money, priceOf } from "../lib/cards";
 import { collectionCsv } from "../lib/csv";
+import {
+  collectionValueHistory, deleteBinder, getMoves, getPrices, listBinders, listCollection, listWants, moveToBinder,
+  removeCollectionItem, renameBinder, updateCollectionItem, updateWant,
+  type Binder, type CardRecord, type CollectionItem, type PriceData, type WantItem,
+} from "../lib/db";
 import { GAME_LABELS } from "../lib/sync";
 import { C } from "../lib/theme";
 
 type Row = CollectionItem & CardRecord;
-
 type Tab = "owned" | "wants";
+/** Which binder the list shows: all cards, cards in no binder, or one binder by name */
+type Shelf = { kind: "all" } | { kind: "none" } | { kind: "binder"; name: string };
 
 export default function Collection() {
   const [tab, setTab] = useState<Tab>("owned");
   const [rows, setRows] = useState<Row[]>([]);
   const [wants, setWants] = useState<(WantItem & CardRecord)[]>([]);
+  const [binders, setBinders] = useState<Binder[]>([]);
+  const [shelf, setShelf] = useState<Shelf>({ kind: "all" });
   const [history, setHistory] = useState<{ day: string; value: number }[]>([]);
   const [prices, setPrices] = useState<Map<number, PriceData>>(new Map());
+  const [moves, setMoves] = useState<Map<number, Record<string, number>>>(new Map());
   const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<{ cards: CardRecord[]; index: number } | null>(null);
+  const [moving, setMoving] = useState<Row | null>(null);
+  const [managing, setManaging] = useState<string | null>(null);
+  const [newBinder, setNewBinder] = useState(false);
 
   const load = useCallback(async () => {
-    const [r, w, h] = await Promise.all([listCollection(), listWants(), collectionValueHistory()]);
+    const [r, w, h, b] = await Promise.all([listCollection(), listWants(), collectionValueHistory(), listBinders()]);
     setRows(r);
     setWants(w);
     setHistory(h);
-    setPrices(await getPrices([...new Set([...r.map((x) => x.pid), ...w.map((x) => x.pid)])]));
+    setBinders(b);
+    const pids = [...new Set([...r.map((x) => x.pid), ...w.map((x) => x.pid)])];
+    const [p, m] = await Promise.all([getPrices(pids), getMoves(r.map((x) => x.pid))]);
+    setPrices(p);
+    setMoves(m);
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  const inShelf = useCallback((r: Row) =>
+    shelf.kind === "all" || (shelf.kind === "none" ? !r.binder : r.binder === shelf.name), [shelf]);
+
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? rows.filter((r) => r.name.toLowerCase().includes(q) || r.setName?.toLowerCase().includes(q)) : rows;
-  }, [rows, query]);
+    return rows.filter((r) => inShelf(r) && (!q || r.name.toLowerCase().includes(q) || r.setName?.toLowerCase().includes(q)));
+  }, [rows, query, inShelf]);
 
   const value = (r: Row) => (priceOf(prices.get(r.pid), r.finish) ?? 0) * r.qty;
-  const total = shown.reduce((s, r) => s + value(r), 0);
-  const count = shown.reduce((s, r) => s + r.qty, 0);
+  const total = shown.reduce((sum, r) => sum + value(r), 0);
+  const count = shown.reduce((sum, r) => sum + r.qty, 0);
+  const allCount = rows.reduce((n, r) => n + r.qty, 0);
+  const looseCount = rows.filter((r) => !r.binder).reduce((n, r) => n + r.qty, 0);
+
+  // Your cards that moved most in price over the last week
+  const movers = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { row: Row; change: number; price: number }[] = [];
+    for (const r of rows) {
+      const k = `${r.pid}|${r.finish}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const prev = moves.get(r.pid)?.[r.finish];
+      const now = priceOf(prices.get(r.pid), r.finish);
+      if (prev && now != null) out.push({ row: r, change: (now - prev) / prev, price: now });
+    }
+    return out.sort((a, b) => Math.abs(b.change) - Math.abs(a.change)).slice(0, 8);
+  }, [rows, moves, prices]);
 
   const patch = async (r: Row, p: Parameters<typeof updateCollectionItem>[1]) => {
     await updateCollectionItem(r.id, p);
@@ -62,45 +98,96 @@ export default function Collection() {
   }, [wants, query]);
   const wantTotal = shownWants.reduce((sum, w) => sum + (priceOf(prices.get(w.pid), w.finish) ?? 0) * w.qty, 0);
 
-  return (
-    <View style={s.page}>
+  const shelfLabel = shelf.kind === "all" ? "your collection" : shelf.kind === "none" ? "cards in no binder" : shelf.name;
+
+  const header = (
+    <View>
       <View style={s.tabs}>
-        {([["owned", `Collection (${rows.reduce((n, r) => n + r.qty, 0)})`], ["wants", `Want list (${wants.length})`]] as [Tab, string][]).map(([k, label]) => (
+        {([["owned", `Collection (${allCount})`], ["wants", `Want list (${wants.length})`]] as [Tab, string][]).map(([k, label]) => (
           <Pressable key={k} onPress={() => setTab(k)} style={[s.tab, tab === k && s.tabOn]}>
             <Text style={[s.tabText, tab === k && { color: C.text, fontWeight: "700" }]}>{label}</Text>
           </Pressable>
         ))}
       </View>
       {tab === "owned" ? (
-        <View style={s.summary}>
-          <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" }}>
-            <Text style={s.big}>{money(total)}</Text>
-            <Text style={s.dim}>{count} cards</Text>
+        <>
+          <View style={s.hero}>
+            <Text style={s.dim}>Value of {shelfLabel}</Text>
+            <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" }}>
+              <Text style={s.big}>{money(total)}</Text>
+              <Text style={s.dim}>{count} cards</Text>
+            </View>
+            {shelf.kind === "all" && !query && <DayChange points={history} />}
+            {shelf.kind === "all" && !query && <ValueChart points={history} />}
           </View>
-          {!query && <ValueChart points={history} />}
-          {rows.length > 0 && (
-            <Pressable onPress={() => exportCsv().catch(() => {})} hitSlop={8} style={{ alignSelf: "flex-start", marginTop: 6 }}>
-              <Text style={{ color: C.accent, fontWeight: "600" }}>Export CSV</Text>
+
+          {shelf.kind === "all" && !query && movers.length > 0 && (
+            <View style={{ marginBottom: 6 }}>
+              <Text style={s.section}>Your biggest price moves this week</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingHorizontal: 12 }}>
+                {movers.map((m) => (
+                  <Pressable key={`${m.row.pid}|${m.row.finish}`} onPress={() => setOpen({ cards: movers.map((x) => x.row), index: movers.indexOf(m) })} style={s.mover}>
+                    <CardImage card={m.row} width={64} />
+                    <Text style={s.moverName} numberOfLines={1}>{m.row.name}</Text>
+                    <Text style={s.price}>{money(m.price)}</Text>
+                    <Text style={{ color: m.change >= 0 ? C.good : C.bad, fontSize: 12, fontWeight: "700" }}>
+                      {m.change >= 0 ? "▲" : "▼"} {Math.abs(Math.round(m.change * 100))}%
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          <Text style={s.section}>Binders</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.shelves} keyboardShouldPersistTaps="handled">
+            <Shelf label={`All · ${allCount}`} on={shelf.kind === "all"} onPress={() => setShelf({ kind: "all" })} />
+            {binders.map((b) => (
+              <Shelf key={b.name} icon="folder-outline" label={`${b.name} · ${b.cards}`} on={shelf.kind === "binder" && shelf.name === b.name}
+                onPress={() => setShelf({ kind: "binder", name: b.name })} onLongPress={() => setManaging(b.name)} />
+            ))}
+            {binders.length > 0 && <Shelf label={`No binder · ${looseCount}`} on={shelf.kind === "none"} onPress={() => setShelf({ kind: "none" })} />}
+            <Shelf icon="plus" label="New binder" onPress={() => setNewBinder(true)} />
+          </ScrollView>
+          {shelf.kind === "binder" && (
+            <Pressable onPress={() => setManaging(shelf.name)} style={{ paddingHorizontal: 16, paddingBottom: 6 }} hitSlop={6}>
+              <Text style={s.link}>Rename or delete “{shelf.name}”</Text>
             </Pressable>
           )}
-        </View>
+        </>
       ) : (
-        <View style={s.summary}>
+        <View style={s.hero}>
           <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" }}>
             <Text style={s.big}>{money(wantTotal)}</Text>
             <Text style={s.dim}>to buy everything on your list</Text>
           </View>
         </View>
       )}
-      <TextInput placeholder={tab === "owned" ? "Search your collection" : "Search your want list"} placeholderTextColor={C.dim} value={query} onChangeText={setQuery} style={s.input} />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 12, marginBottom: 8 }}>
+        <TextInput placeholder={tab === "owned" ? "Search your cards" : "Search your want list"} placeholderTextColor={C.dim}
+          value={query} onChangeText={setQuery} style={s.input} />
+        {tab === "owned" && rows.length > 0 && (
+          <Pressable onPress={() => exportCsv().catch(() => {})} hitSlop={8} style={s.iconBtn} accessibilityLabel="Export CSV">
+            <MaterialCommunityIcons name="export-variant" size={18} color={C.accent} />
+            <Text style={s.link}>CSV</Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+
+  return (
+    <View style={s.page}>
       {tab === "wants" ? (
         <FlatList
           data={shownWants}
           keyExtractor={(w) => String(w.pid)}
+          ListHeaderComponent={header}
+          keyboardShouldPersistTaps="handled"
           ListEmptyComponent={<Text style={[s.dim, { padding: 24, textAlign: "center" }]}>Add cards from Browse with "Add to want list".</Text>}
-          renderItem={({ item: w }) => (
+          renderItem={({ item: w, index }) => (
             <View style={s.row}>
-              <Pressable onPress={() => Linking.openURL(tcgplayerUrl(w.pid))}>
+              <Pressable onPress={() => setOpen({ cards: shownWants, index })}>
                 <CardImage card={w} width={48} />
               </Pressable>
               <View style={{ flex: 1, gap: 2 }}>
@@ -120,41 +207,118 @@ export default function Collection() {
           )}
         />
       ) : (
-      <FlatList
-        data={shown}
-        keyExtractor={(r) => String(r.id)}
-        ListEmptyComponent={<Text style={[s.dim, { padding: 24, textAlign: "center" }]}>Scanned cards you add will show up here.</Text>}
-        renderItem={({ item: r }) => (
-          <View style={s.row}>
-            <Pressable onPress={() => Linking.openURL(tcgplayerUrl(r.pid))}>
-              <CardImage card={r} width={48} />
-            </Pressable>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={s.name} numberOfLines={1}>{r.name}</Text>
-              <Text style={s.dim} numberOfLines={1}>{GAME_LABELS[r.game]} · {r.setName} · {r.number}</Text>
-              <Text style={s.dim}>{r.finish} · {r.condition}</Text>
-              <View style={s.tags}>
-                <Tag on={!!r.for_trade} label="Trade" onPress={() => patch(r, { for_trade: r.for_trade ? 0 : 1 })} />
-                <Tag on={!!r.for_sale} label="Sale" onPress={() => patch(r, { for_sale: r.for_sale ? 0 : 1 })} />
+        <FlatList
+          data={shown}
+          keyExtractor={(r) => String(r.id)}
+          ListHeaderComponent={header}
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            <Text style={[s.dim, { padding: 24, textAlign: "center" }]}>
+              {rows.length ? "No cards here yet. Move cards in with the folder button on each card." : "Scanned cards you add will show up here."}
+            </Text>
+          }
+          renderItem={({ item: r, index }) => (
+            <View style={s.row}>
+              <Pressable onPress={() => setOpen({ cards: shown, index })}>
+                <CardImage card={r} width={48} />
+              </Pressable>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={s.name} numberOfLines={1}>{r.name}</Text>
+                <Text style={s.dim} numberOfLines={1}>{GAME_LABELS[r.game]} · {r.setName} · {r.number}</Text>
+                <Text style={s.dim}>{r.finish} · {r.condition}</Text>
+                <View style={s.tags}>
+                  <Tag on={!!r.for_trade} label="Trade" onPress={() => patch(r, { for_trade: r.for_trade ? 0 : 1 })} />
+                  <Tag on={!!r.for_sale} label="Sale" onPress={() => patch(r, { for_sale: r.for_sale ? 0 : 1 })} />
+                  <Pressable onPress={() => setMoving(r)} style={[s.tag, { flexDirection: "row", gap: 3, alignItems: "center", maxWidth: 140 }]} hitSlop={4}>
+                    <MaterialCommunityIcons name="folder-outline" size={12} color={C.text} />
+                    <Text style={{ color: C.text, fontSize: 11 }} numberOfLines={1}>{r.binder ?? "Binder"}</Text>
+                  </Pressable>
+                </View>
+              </View>
+              <View style={{ alignItems: "flex-end", gap: 6 }}>
+                <Text style={s.price}>{money(value(r))}</Text>
+                <View style={s.qty}>
+                  <Pressable onPress={() => (r.qty > 1 ? patch(r, { qty: r.qty - 1 }) : removeCollectionItem(r.id).then(load))} hitSlop={6}>
+                    <Text style={s.qtyBtn}>−</Text>
+                  </Pressable>
+                  <Text style={s.name}>{r.qty}</Text>
+                  <Pressable onPress={() => patch(r, { qty: r.qty + 1 })} hitSlop={6}>
+                    <Text style={s.qtyBtn}>+</Text>
+                  </Pressable>
+                </View>
               </View>
             </View>
-            <View style={{ alignItems: "flex-end", gap: 6 }}>
-              <Text style={s.price}>{money(value(r))}</Text>
-              <View style={s.qty}>
-                <Pressable onPress={() => (r.qty > 1 ? patch(r, { qty: r.qty - 1 }) : removeCollectionItem(r.id).then(load))}>
-                  <Text style={s.qtyBtn}>−</Text>
-                </Pressable>
-                <Text style={s.name}>{r.qty}</Text>
-                <Pressable onPress={() => patch(r, { qty: r.qty + 1 })}>
-                  <Text style={s.qtyBtn}>+</Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        )}
-      />
+          )}
+        />
+      )}
+
+      {open && <CardDetail cards={open.cards} index={open.index} prices={prices} onClose={() => { setOpen(null); load(); }} />}
+      {moving && (
+        <BinderPicker
+          title={`Move ${moving.qty > 1 ? `${moving.qty} × ` : ""}${moving.name} to`}
+          current={moving.binder}
+          onPick={async (b) => { const r = moving; setMoving(null); await moveToBinder(r.id, b); load(); }}
+          onClose={() => setMoving(null)}
+        />
+      )}
+      {newBinder && (
+        <BinderPicker
+          title="New binder"
+          current={shelf.kind === "binder" ? shelf.name : null}
+          onPick={(b) => { setNewBinder(false); if (b) setShelf({ kind: "binder", name: b }); load(); }}
+          onClose={() => setNewBinder(false)}
+        />
+      )}
+      {managing && (
+        <ManageBinder
+          name={managing}
+          onClose={() => setManaging(null)}
+          onDone={(renamed) => {
+            setManaging(null);
+            setShelf(renamed ? { kind: "binder", name: renamed } : { kind: "all" });
+            load();
+          }}
+        />
       )}
     </View>
+  );
+}
+
+/** Rename or delete a binder. Deleting keeps its cards in your collection. */
+function ManageBinder({ name, onClose, onDone }: { name: string; onClose: () => void; onDone: (renamed: string | null) => void }) {
+  const [text, setText] = useState(name);
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <Modal transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={s.backdrop} onPress={onClose}>
+        <Pressable style={s.dialog} onPress={() => {}}>
+          <Text style={s.dialogTitle}>Binder</Text>
+          <TextInput value={text} onChangeText={setText} style={[s.input, { flex: 0, marginHorizontal: 0 }]} maxLength={40} autoFocus selectTextOnFocus />
+          <Pressable onPress={async () => { await renameBinder(name, text); onDone(text.trim() || name); }} style={s.btn}>
+            <Text style={s.btnText}>Save name</Text>
+          </Pressable>
+          <Pressable
+            onPress={async () => { if (!confirm) return setConfirm(true); await deleteBinder(name); onDone(null); }}
+            style={[s.btn, { backgroundColor: confirm ? C.bad : C.card }]}
+          >
+            <Text style={s.btnText}>{confirm ? "Tap again to delete (cards stay in your collection)" : "Delete binder"}</Text>
+          </Pressable>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+/** Change in value since the day before the latest prices. */
+function DayChange({ points }: { points: { day: string; value: number }[] }) {
+  if (points.length < 2) return null;
+  const [a, b] = points.slice(-2);
+  const diff = b.value - a.value;
+  const pct = a.value ? diff / a.value : 0;
+  return (
+    <Text style={{ color: diff >= 0 ? C.good : C.bad, fontWeight: "700", marginTop: 2 }}>
+      {diff >= 0 ? "▲ +" : "▼ −"}{money(Math.abs(diff))} ({(Math.abs(pct) * 100).toFixed(1)}%) since {a.day.slice(5)}
+    </Text>
   );
 }
 
@@ -179,7 +343,7 @@ function ValueChart({ points }: { points: { day: string; value: number }[] }) {
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
         <Text style={s.dim}>{last[0].day.slice(5)}</Text>
         <Text style={{ color: change >= 0 ? C.good : C.bad, fontSize: 12, fontWeight: "700" }}>
-          {change >= 0 ? "+" : ""}{money(now - first)} ({Math.round(change * 100)}%) since {last[0].day.slice(5)}
+          {change >= 0 ? "+" : "−"}{money(Math.abs(now - first))} ({Math.round(change * 100)}%) over {last.length} days
         </Text>
         <Text style={s.dim}>{last[last.length - 1].day.slice(5)}</Text>
       </View>
@@ -187,9 +351,20 @@ function ValueChart({ points }: { points: { day: string; value: number }[] }) {
   );
 }
 
+function Shelf({ label, on, icon, onPress, onLongPress }: {
+  label: string; on?: boolean; icon?: "folder-outline" | "plus"; onPress: () => void; onLongPress?: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} onLongPress={onLongPress} style={[s.shelf, on && s.shelfOn]}>
+      {icon && <MaterialCommunityIcons name={icon} size={15} color={C.text} />}
+      <Text style={{ color: C.text, fontSize: 13 }} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
 function Tag({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={[s.tag, on && { backgroundColor: C.accent, borderColor: C.accent }]}>
+    <Pressable onPress={onPress} style={[s.tag, on && { backgroundColor: C.accent, borderColor: C.accent }]} hitSlop={4}>
       <Text style={{ color: C.text, fontSize: 11 }}>{label}</Text>
     </Pressable>
   );
@@ -197,20 +372,32 @@ function Tag({ label, on, onPress }: { label: string; on: boolean; onPress: () =
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg },
-  summary: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10 },
+  hero: { margin: 12, marginBottom: 8, padding: 14, borderRadius: 14, backgroundColor: C.card, gap: 2 },
   tabs: { flexDirection: "row", gap: 8, paddingHorizontal: 12, paddingTop: 10 },
   tab: { flex: 1, paddingVertical: 9, borderRadius: 10, backgroundColor: C.card, alignItems: "center" },
   tabOn: { backgroundColor: "#2b3242", borderWidth: 1, borderColor: C.accent },
   tabText: { color: C.dim, fontSize: 13 },
-  big: { color: C.text, fontSize: 26, fontWeight: "700" },
+  section: { color: C.dim, fontSize: 11, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.6, paddingHorizontal: 16, paddingVertical: 6 },
+  big: { color: C.text, fontSize: 28, fontWeight: "700" },
   dim: { color: C.dim, fontSize: 12 },
-  input: { backgroundColor: C.card, color: C.text, borderRadius: 8, marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  link: { color: C.accent, fontWeight: "600" },
+  input: { flex: 1, backgroundColor: C.card, color: C.text, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  iconBtn: { flexDirection: "row", alignItems: "center", gap: 4 },
+  mover: { width: 84, gap: 2, alignItems: "flex-start" },
+  moverName: { color: C.text, fontSize: 11, width: 84 },
+  shelves: { gap: 8, paddingHorizontal: 12, paddingBottom: 10 },
+  shelf: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: C.line, maxWidth: 200 },
+  shelfOn: { backgroundColor: C.accent, borderColor: C.accent },
   row: { flexDirection: "row", gap: 10, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
-  img: { width: 48, aspectRatio: 63 / 88, borderRadius: 4, backgroundColor: C.line },
   name: { color: C.text, fontWeight: "600" },
   price: { color: C.good, fontWeight: "600" },
   tags: { flexDirection: "row", gap: 6, marginTop: 2 },
   tag: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, borderWidth: 1, borderColor: C.line },
   qty: { flexDirection: "row", alignItems: "center", gap: 10 },
   qtyBtn: { color: C.accent, fontSize: 20, paddingHorizontal: 4 },
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "center", padding: 24 },
+  dialog: { backgroundColor: C.bg, borderRadius: 14, padding: 16, gap: 10 },
+  dialogTitle: { color: C.text, fontSize: 18, fontWeight: "700" },
+  btn: { backgroundColor: C.accent, padding: 12, borderRadius: 10, alignItems: "center" },
+  btnText: { color: "white", fontWeight: "600", textAlign: "center" },
 });

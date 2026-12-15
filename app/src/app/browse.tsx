@@ -24,7 +24,7 @@ export default function Browse() {
   const [owned, setOwned] = useState<Set<number>>(new Set());
   const [query, setQuery] = useState("");
   const [setFilter, setSetFilter] = useState("");
-  const [open, setOpen] = useState<CardRecord | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [sheet, setSheet] = useState(false);
   const [grid, setGrid] = useState(false);
@@ -98,6 +98,7 @@ export default function Browse() {
     if (searching) setFilters((f) => ({ ...DEFAULT_FILTERS, sort: f.sort, foil: f.foil }));
   }, [searching]);
   const rows = useMemo(() => applyFilters(cards, prices, owned, moves, filters), [cards, prices, owned, moves, filters]);
+  const rowCards = useMemo(() => rows.map((r) => r.card), [rows]);
   const rarities = useMemo(() => rarityCounts(cards), [cards]);
   const setValue = useMemo(() => rows.reduce((sum, r) => sum + (r.price ?? 0), 0), [rows]);
   const ownedHere = useMemo(() => cards.filter((c) => owned.has(c.pid)).length, [cards, owned]);
@@ -108,13 +109,13 @@ export default function Browse() {
   if (!games.length) {
     return (
       <View style={[s.page, s.center]}>
-        <Text style={s.dim}>Download card data in the Card data tab first.</Text>
+        <Text style={s.dim}>Download card data in the Settings tab first.</Text>
       </View>
     );
   }
 
   const renderRow = ({ item }: { item: Row }) => (
-    <Pressable onPress={() => setOpen(item.card)} style={s.row}>
+    <Pressable onPress={() => setOpen(rows.indexOf(item))} style={s.row}>
       <CardImage card={item.card} width={40} />
       <View style={{ flex: 1 }}>
         <Text style={s.name} numberOfLines={1}>{item.card.name}</Text>
@@ -132,7 +133,7 @@ export default function Browse() {
   );
 
   const renderTile = ({ item }: { item: Row }) => (
-    <Pressable onPress={() => setOpen(item.card)} style={{ width: tile, gap: 3 }}>
+    <Pressable onPress={() => setOpen(rows.indexOf(item))} style={{ width: tile, gap: 3 }}>
       <CardImage card={item.card} width={tile} size="large" />
       <Text style={s.tileName} numberOfLines={1}>{item.card.name}</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -250,7 +251,9 @@ export default function Browse() {
         onApply={(f) => { setFilters(f); setSheet(false); }}
         onClose={() => setSheet(false)}
       />
-      {open && <CardDetail card={open} prices={prices.get(open.pid)} onClose={() => { setOpen(null); refreshOwned(); }} />}
+      {open != null && rows[open] && (
+        <CardDetail cards={rowCards} index={open} prices={prices} onClose={() => { setOpen(null); refreshOwned(); }} />
+      )}
     </View>
   );
 }

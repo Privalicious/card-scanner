@@ -63,6 +63,22 @@ def tap(pattern, wait=8.0, required=True):
     return False
 
 
+def tab(name):
+    """Taps a bottom tab (its accessibility label reads "Name, tab, 2 of 5")."""
+    if not tap(rf"^{name}, tab", wait=4, required=False):
+        tap(rf"^{name}$")
+
+
+def swipe_up():
+    adb("shell", "input", "swipe", "540", "1700", "540", "700", "300")
+    time.sleep(1.5)
+
+
+def swipe_left():
+    adb("shell", "input", "swipe", "950", "1200", "120", "1200", "250")
+    time.sleep(2.5)
+
+
 def wait_for(pattern, timeout):
     end = time.time() + timeout
     while time.time() < end:
@@ -93,7 +109,7 @@ time.sleep(20)
 shot("first-open")
 
 # Download Riftbound and Pokémon card data
-tap(r"^Card data")
+tab("Settings")
 time.sleep(2)
 tap(r"^Riftbound$")
 tap(r"^Pok")
@@ -103,7 +119,7 @@ wait_for(r"Up to date", 420)
 shot("synced")
 
 # Browse a set, filter, grid, card detail
-tap(r"^Browse")
+tab("Browse")
 time.sleep(3)
 shot("browse-sets")
 tap(r"^Pok")
@@ -131,9 +147,14 @@ if pos:
     adb("shell", "input", "tap", str(pos[0]), str(pos[1]))
     time.sleep(3)
     shot("card-detail")
+    swipe_up()
     tap(r"^Add to want list")
     tap(r"^Add .* to collection")
     shot("card-added")
+    swipe_up()
+    shot("card-text")
+    swipe_left()
+    shot("card-swiped")
     tap(r"^Close$")
 tap(r"All sets")
 time.sleep(2)
@@ -148,15 +169,57 @@ time.sleep(1)
 shot("search")
 
 # Collection and want list
-tap(r"^Collection")
+tab("Collection")
 time.sleep(3)
 shot("collection")
+tap(r"^New binder")
+time.sleep(2)
+tap(r"New binder name")
+adb("shell", "input", "text", "Trades")
+tap(r"^Create$")
+time.sleep(2)
+shot("binder-created")
+tap(r"^All")
+time.sleep(1)
+tap(r"^Binder$")
+time.sleep(2)
+shot("move-to-binder")
+tap(r"^Trades")
+time.sleep(2)
+shot("moved")
 tap(r"^Want list")
 time.sleep(2)
 shot("want-list")
 
+# Trade calculator
+tab("Trade")
+time.sleep(3)
+tap(r"Add a card you give")
+time.sleep(3)
+pos = find(r"have \d")
+if pos:
+    adb("shell", "input", "tap", str(pos[0]), str(pos[1]))
+    time.sleep(1)
+tap(r"^Done$")
+tap(r"Add a card you get")
+time.sleep(2)
+adb("shell", "input", "text", "jinx")
+time.sleep(4)
+pos = find(r"Riftbound ·")
+if pos:
+    adb("shell", "input", "tap", str(pos[0]), str(pos[1]))
+    time.sleep(1)
+adb("shell", "input", "keyevent", "111")
+tap(r"^Done$")
+time.sleep(2)
+shot("trade")
+tab("Settings")
+time.sleep(2)
+swipe_up()
+shot("settings")
+
 # Scanner, binder mode and history
-tap(r"^Scan")
+tab("Scan")
 time.sleep(6)
 shot("scanner")
 tap(r"^Binder page")

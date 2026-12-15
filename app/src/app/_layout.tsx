@@ -1,10 +1,14 @@
+import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { Tabs } from "expo-router/js-tabs";
 import { StatusBar } from "expo-status-bar";
-import { Text, type ColorValue } from "react-native";
+import type { ComponentProps } from "react";
+import type { ColorValue } from "react-native";
 import { C } from "../lib/theme";
 
-const icon = (glyph: string) => ({ color }: { color: ColorValue }) => (
-  <Text style={{ color, fontSize: 18 }}>{glyph}</Text>
+type IconName = ComponentProps<typeof MaterialCommunityIcons>["name"];
+
+const icon = (name: IconName) => ({ color, size }: { color: ColorValue; size: number }) => (
+  <MaterialCommunityIcons name={name} color={color as string} size={size ?? 24} />
 );
 
 export default function Layout() {
@@ -21,10 +25,11 @@ export default function Layout() {
           sceneStyle: { backgroundColor: C.bg },
         }}
       >
-        <Tabs.Screen name="index" options={{ title: "Scan", headerShown: false, tabBarIcon: icon("◉") }} />
-        <Tabs.Screen name="browse" options={{ title: "Browse", tabBarIcon: icon("⌕") }} />
-        <Tabs.Screen name="collection" options={{ title: "Collection", tabBarIcon: icon("▤") }} />
-        <Tabs.Screen name="settings" options={{ title: "Card data", tabBarIcon: icon("⟳") }} />
+        <Tabs.Screen name="index" options={{ title: "Scan", headerShown: false, tabBarIcon: icon("line-scan") }} />
+        <Tabs.Screen name="browse" options={{ title: "Browse", tabBarIcon: icon("cards-outline") }} />
+        <Tabs.Screen name="collection" options={{ title: "Collection", tabBarIcon: icon("bookshelf") }} />
+        <Tabs.Screen name="trade" options={{ title: "Trade", tabBarIcon: icon("swap-horizontal-bold") }} />
+        <Tabs.Screen name="settings" options={{ title: "Settings", tabBarIcon: icon("cog-outline") }} />
       </Tabs>
     </>
   );

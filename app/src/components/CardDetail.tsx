@@ -1,26 +1,100 @@
+import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import * as Haptics from "expo-haptics";
-import { CardImage } from "./CardImage";
-import { useState } from "react";
-import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { CONDITIONS, finishesFor, money, pickFinish, priceOf, rarityLabel, tcgplayerUrl, type Condition } from "../lib/cards";
-import { addToCollection, addWant, recordOwnedPrices, type CardRecord, type PriceData } from "../lib/db";
+import {
+  addToCollection, addWant, getDetails, getPrices, recordOwnedPrices,
+  type CardDetails, type CardRecord, type PriceData,
+} from "../lib/db";
 import { GAME_LABELS } from "../lib/sync";
 import { C } from "../lib/theme";
+import { BinderPicker } from "./BinderPicker";
+import { CardImage } from "./CardImage";
 
-/** Full view of one card with every finish's price, and a quick add to the collection. */
-export function CardDetail({ card, prices, onClose }: { card: CardRecord; prices?: PriceData; onClose: () => void }) {
-  const [finish, setFinish] = useState(pickFinish(prices, false));
+/**
+ * Full-screen card pages: swipe left and right through the list you opened
+ * the card from. Each page shows the card big, its prices per finish, rules
+ * text and stats, Magic format legality, and quick adds.
+ */
+export function CardDetail({ cards, index, prices, onClose }: {
+  cards: CardRecord[];
+  index: number;
+  /** Prices you already have, to show without waiting */
+  prices?: Map<number, PriceData>;
+  onClose: () => void;
+}) {
+  const { width } = useWindowDimensions();
+  const [at, setAt] = useState(index);
+  const onViewable = useRef(({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
+    const v = viewableItems[0];
+    if (v?.index != null) setAt(v.index);
+  }).current;
+
+  return (
+    <Modal animationType="slide" onRequestClose={onClose}>
+      <SafeAreaView style={s.page}>
+        <View style={s.top}>
+          <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close">
+            <MaterialCommunityIcons name="close" size={26} color={C.text} />
+          </Pressable>
+          {cards.length > 1 && <Text style={s.dim}>{at + 1} of {cards.length} · swipe for more</Text>}
+          <View style={{ width: 26 }} />
+        </View>
+        <FlatList
+          data={cards}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          initialScrollIndex={index}
+          getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
+          keyExtractor={(c) => String(c.pid)}
+          windowSize={3}
+          initialNumToRender={1}
+          maxToRenderPerBatch={2}
+          onViewableItemsChanged={onViewable}
+          viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
+          renderItem={({ item }) => <CardPage card={item} width={width} known={prices?.get(item.pid)} />}
+        />
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+const LEGAL_COLORS: Record<string, string> = { legal: C.good, banned: C.bad, restricted: C.warn, "not legal": C.line };
+
+const CardPage = memo(function CardPage({ card, width, known }: { card: CardRecord; width: number; known?: PriceData }) {
+  const [prices, setPrices] = useState<PriceData | undefined>(known);
+  const [details, setDetails] = useState<CardDetails | null | undefined>(undefined);
+  const [finish, setFinish] = useState(pickFinish(known, false));
   const [condition, setCondition] = useState<Condition>("NM");
   const [qty, setQty] = useState(1);
+  const [binder, setBinder] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const [added, setAdded] = useState(0);
   const [wanted, setWanted] = useState(false);
 
-  const add = async () => {
-    await addToCollection([{ pid: card.pid, game: card.game, finish, condition, qty, binder: null }]);
+  useEffect(() => {
+    let live = true;
+    if (!known) {
+      getPrices([card.pid]).then((m) => {
+        if (!live) return;
+        const p = m.get(card.pid);
+        setPrices(p);
+        setFinish(pickFinish(p, false));
+      });
+    }
+    getDetails(card).then((d) => live && setDetails(d)).catch(() => live && setDetails(null));
+    return () => { live = false; };
+  }, [card, known]);
+
+  const add = useCallback(async () => {
+    await addToCollection([{ pid: card.pid, game: card.game, finish, condition, qty, binder }]);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setAdded((n) => n + qty);
     recordOwnedPrices().catch(() => {});
-  };
+  }, [card, finish, condition, qty, binder]);
 
   const want = async () => {
     await addWant(card.pid, card.game, finish);
@@ -28,78 +102,112 @@ export function CardDetail({ card, prices, onClose }: { card: CardRecord; prices
     setWanted(true);
   };
 
+  const imgW = Math.min(width - 96, 320);
   return (
-    <Modal animationType="slide" transparent onRequestClose={onClose}>
-      <View style={s.backdrop}>
-        <ScrollView style={s.sheet} contentContainerStyle={{ gap: 10, paddingBottom: 24 }}>
-          <View style={{ flexDirection: "row", gap: 14 }}>
-            <CardImage card={card} width={150} size="large" style={{ borderRadius: 8 }} />
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={s.name}>{card.name}</Text>
-              <Text style={s.dim}>{GAME_LABELS[card.game]}</Text>
-              <Text style={s.dim}>{card.setName} ({card.setAbbr})</Text>
-              <Text style={s.dim}>{card.number ? `#${card.number} · ` : ""}{rarityLabel(card.game, card.rarity)}</Text>
-            </View>
-          </View>
+    <ScrollView style={{ width }} contentContainerStyle={s.content}>
+      <View style={{ alignItems: "center" }}>
+        <CardImage card={card} width={imgW} size="large" style={{ borderRadius: 12 }} />
+      </View>
+      <Text style={s.name}>{card.name}</Text>
+      <Text style={s.dim}>
+        {GAME_LABELS[card.game]} · {card.setName} ({card.setAbbr}){card.number ? ` · #${card.number}` : ""} · {rarityLabel(card.game, card.rarity)}
+      </Text>
 
-          <Text style={s.h}>Prices (TCGplayer, near mint)</Text>
-          {finishesFor(prices).map((f) => (
-            <Pressable key={f} onPress={() => setFinish(f)} style={[s.priceRow, finish === f && s.priceRowOn]}>
-              <Text style={s.text}>{f}</Text>
-              <Text style={s.dim}>low {money(prices?.[f]?.[0])}</Text>
-              <Text style={s.price}>{money(priceOf(prices, f))}</Text>
-            </Pressable>
-          ))}
-          {!prices && <Text style={s.dim}>No price listed on TCGplayer.</Text>}
+      <Text style={s.h}>Prices (TCGplayer, near mint)</Text>
+      {finishesFor(prices).map((f) => (
+        <Pressable key={f} onPress={() => setFinish(f)} style={[s.priceRow, finish === f && s.priceRowOn]}>
+          <Text style={s.text}>{f}</Text>
+          <Text style={s.dim}>low {money(prices?.[f]?.[0])}</Text>
+          <Text style={s.price}>{money(priceOf(prices, f))}</Text>
+        </Pressable>
+      ))}
+      {!prices && <Text style={s.dim}>No price listed on TCGplayer.</Text>}
 
+      <View style={s.row}>
+        {CONDITIONS.map((c) => (
+          <Pressable key={c} onPress={() => setCondition(c)} style={[s.chip, condition === c && s.chipOn]}>
+            <Text style={s.text}>{c}</Text>
+          </Pressable>
+        ))}
+        <Pressable onPress={() => setPicking(true)} style={[s.chip, { flexDirection: "row", gap: 4, alignItems: "center" }]}>
+          <MaterialCommunityIcons name="folder-outline" size={15} color={C.text} />
+          <Text style={s.text} numberOfLines={1}>{binder ?? "No binder"}</Text>
+        </Pressable>
+      </View>
+      <View style={[s.row, { alignItems: "center", justifyContent: "space-between" }]}>
+        <View style={[s.row, { alignItems: "center" }]}>
+          <Pressable onPress={() => setQty(Math.max(1, qty - 1))} hitSlop={8}><Text style={s.qtyBtn}>−</Text></Pressable>
+          <Text style={s.text}>{qty}</Text>
+          <Pressable onPress={() => setQty(qty + 1)} hitSlop={8}><Text style={s.qtyBtn}>+</Text></Pressable>
+        </View>
+        <Pressable onPress={add} style={s.btn}>
+          <Text style={s.btnText}>Add {finish} to collection</Text>
+        </Pressable>
+      </View>
+      {added > 0 && <Text style={{ color: C.good }}>Added {added} to {binder ?? "your collection"}</Text>}
+      <Pressable onPress={want} style={[s.btn, { backgroundColor: C.card, alignItems: "center" }]}>
+        <Text style={s.btnText}>{wanted ? "On your want list ✓" : "Add to want list"}</Text>
+      </Pressable>
+
+      {details?.legal && (
+        <>
+          <Text style={s.h}>Formats</Text>
           <View style={s.row}>
-            {CONDITIONS.map((c) => (
-              <Pressable key={c} onPress={() => setCondition(c)} style={[s.chip, condition === c && s.chipOn]}>
-                <Text style={s.text}>{c}</Text>
-              </Pressable>
+            {details.legal.map(([fmt, status]) => (
+              <View key={fmt} style={[s.legal, { borderColor: LEGAL_COLORS[status] }, status === "legal" && { backgroundColor: "rgba(62,207,142,0.15)" }]}>
+                <Text style={[s.text, { fontSize: 13, textTransform: "capitalize" }]}>{fmt}</Text>
+                <Text style={{ fontSize: 11, color: status === "not legal" ? C.dim : LEGAL_COLORS[status] }}>{status}</Text>
+              </View>
             ))}
           </View>
-          <View style={[s.row, { alignItems: "center", justifyContent: "space-between" }]}>
-            <View style={[s.row, { alignItems: "center" }]}>
-              <Pressable onPress={() => setQty(Math.max(1, qty - 1))} hitSlop={8}><Text style={s.qtyBtn}>−</Text></Pressable>
-              <Text style={s.text}>{qty}</Text>
-              <Pressable onPress={() => setQty(qty + 1)} hitSlop={8}><Text style={s.qtyBtn}>+</Text></Pressable>
-            </View>
-            <Pressable onPress={add} style={s.btn}>
-              <Text style={s.btnText}>Add {finish} to collection</Text>
-            </Pressable>
+        </>
+      )}
+      {details && details.f.length > 0 && (
+        <>
+          <Text style={s.h}>Card text</Text>
+          <View style={s.textBox}>
+            {details.f.map(([label, value], i) =>
+              label === "Face" ? (
+                <Text key={i} style={[s.text, { fontWeight: "700", marginTop: i ? 8 : 0 }]}>{value}</Text>
+              ) : (
+                <View key={i} style={{ gap: 1 }}>
+                  <Text style={s.label}>{label}</Text>
+                  <Text style={s.text} selectable>{value}</Text>
+                </View>
+              ),
+            )}
           </View>
-          {added > 0 && <Text style={{ color: C.good }}>Added {added} to your collection</Text>}
-          <Pressable onPress={want} style={[s.btn, { backgroundColor: C.card, alignItems: "center" }]}>
-            <Text style={s.btnText}>{wanted ? "On your want list ✓" : "Add to want list"}</Text>
-          </Pressable>
+        </>
+      )}
+      {details === null && <Text style={[s.dim, { marginTop: 8 }]}>No card text yet. Update card data in Settings to get it.</Text>}
 
-          <View style={[s.row, { justifyContent: "space-between", marginTop: 8 }]}>
-            <Pressable onPress={() => Linking.openURL(tcgplayerUrl(card.pid))}><Text style={s.link}>View on TCGplayer</Text></Pressable>
-            <Pressable onPress={onClose}><Text style={s.link}>Close</Text></Pressable>
-          </View>
-        </ScrollView>
-      </View>
-    </Modal>
+      <Pressable onPress={() => Linking.openURL(tcgplayerUrl(card.pid))} style={{ marginTop: 10 }}>
+        <Text style={s.link}>View on TCGplayer</Text>
+      </Pressable>
+      {picking && <BinderPicker current={binder} onPick={(b) => { setBinder(b); setPicking(false); }} onClose={() => setPicking(false)} />}
+    </ScrollView>
   );
-}
+});
 
 const s = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" },
-  sheet: { backgroundColor: C.bg, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, maxHeight: "90%" },
-  img: { width: 150, aspectRatio: 63 / 88, borderRadius: 8, backgroundColor: C.line },
-  name: { color: C.text, fontSize: 19, fontWeight: "700" },
-  h: { color: C.text, fontWeight: "600", marginTop: 6 },
+  page: { flex: 1, backgroundColor: C.bg },
+  top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 8 },
+  content: { padding: 16, gap: 10, paddingBottom: 40 },
+  name: { color: C.text, fontSize: 22, fontWeight: "700", marginTop: 4 },
+  h: { color: C.text, fontWeight: "700", marginTop: 8, fontSize: 15 },
   text: { color: C.text },
+  label: { color: C.dim, fontSize: 11, textTransform: "uppercase", letterSpacing: 0.5 },
   dim: { color: C.dim },
   price: { color: C.good, fontWeight: "700" },
   link: { color: C.accent, fontWeight: "600" },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   priceRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 10, borderRadius: 8, backgroundColor: C.card, borderWidth: 1, borderColor: "transparent" },
   priceRowOn: { borderColor: C.accent },
-  chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: C.line },
+  chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: C.line, maxWidth: 180 },
   chipOn: { backgroundColor: C.accent, borderColor: C.accent },
   qtyBtn: { color: C.accent, fontSize: 22, paddingHorizontal: 6 },
   btn: { backgroundColor: C.accent, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8 },
   btnText: { color: "white", fontWeight: "600" },
+  legal: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5, minWidth: 92 },
+  textBox: { backgroundColor: C.card, borderRadius: 10, padding: 12, gap: 8 },
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { DEFAULT_FEEDBACK, loadFeedback, saveFeedback, scanFeedback, type FeedbackPrefs } from "../lib/feedback";
 import type { GameKey } from "../lib/match";
 import { ALL_GAMES, enabledGames, GAME_LABELS, lastSync, setEnabledGames, sync } from "../lib/sync";
 import { C } from "../lib/theme";
@@ -10,10 +11,20 @@ export default function Settings() {
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState<{ pricesAsOf: string | null; checkedAt: string | null }>({ pricesAsOf: null, checkedAt: null });
 
+  const [fb, setFb] = useState<FeedbackPrefs>(DEFAULT_FEEDBACK);
+
   const refreshInfo = useCallback(async () => {
     setGames(await enabledGames());
     setInfo(await lastSync());
+    setFb(await loadFeedback());
   }, []);
+
+  const setFeedback = async (patch: Partial<FeedbackPrefs>) => {
+    const next = { ...fb, ...patch };
+    setFb(next);
+    await saveFeedback(next);
+    if (patch.sound || patch.vibrate) scanFeedback("sure"); // let you hear or feel it
+  };
   useEffect(() => {
     refreshInfo();
   }, [refreshInfo]);
@@ -38,7 +49,7 @@ export default function Settings() {
 
   return (
     <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={s.page}>
-      <Text style={s.h}>Games to scan</Text>
+      <Text style={s.h}>Games</Text>
       <Text style={s.dim}>Each game's cards are stored on your phone so scanning works offline.</Text>
       <View style={s.row}>
         {ALL_GAMES.map((g) => (
@@ -63,7 +74,16 @@ export default function Settings() {
         <Text style={s.link}>Re-download everything</Text>
       </Pressable>
 
+      <Text style={[s.h, { marginTop: 20 }]}>When a card scans</Text>
+      <Setting label="Beep" detail="One high beep when sure, two low beeps when you should check the printing" on={fb.sound} onPress={() => setFeedback({ sound: !fb.sound })} />
+      <Setting label="Vibrate" on={fb.vibrate} onPress={() => setFeedback({ vibrate: !fb.vibrate })} />
+      <Setting label="Show the card" detail="The scanned card appears big for a moment" on={fb.flash} onPress={() => setFeedback({ flash: !fb.flash })} />
+
       <Text style={[s.dim, { marginTop: 24 }]}>
+        Japanese Pokémon cards are listed by TCGplayer under their English names. Cards in other languages are found by
+        the set code and collector number printed at the bottom.
+      </Text>
+      <Text style={[s.dim, { marginTop: 12 }]}>
         Prices are TCGplayer market prices (near mint), refreshed daily via tcgcsv.com. Magic images from Scryfall.
       </Text>
       <Pressable onPress={() => Linking.openURL("https://tcgcsv.com")}>
@@ -73,7 +93,25 @@ export default function Settings() {
   );
 }
 
+function Setting({ label, detail, on, onPress }: { label: string; detail?: string; on: boolean; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={s.setting} accessibilityRole="switch" accessibilityState={{ checked: on }} accessibilityLabel={label}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={s.chipText}>{label}</Text>
+        {!!detail && <Text style={[s.dim, { fontSize: 12 }]}>{detail}</Text>}
+      </View>
+      <View style={[s.switch, on && s.switchOn]}>
+        <View style={[s.knob, on && { alignSelf: "flex-end" }]} />
+      </View>
+    </Pressable>
+  );
+}
+
 const s = StyleSheet.create({
+  setting: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: C.card, padding: 12, borderRadius: 10 },
+  switch: { width: 44, height: 26, borderRadius: 13, backgroundColor: C.line, padding: 3, justifyContent: "center" },
+  switchOn: { backgroundColor: C.accent },
+  knob: { width: 20, height: 20, borderRadius: 10, backgroundColor: "white" },
   page: { padding: 16, gap: 8 },
   h: { color: C.text, fontSize: 18, fontWeight: "600" },
   dim: { color: C.dim },

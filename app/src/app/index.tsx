@@ -1,18 +1,21 @@
+import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import * as Haptics from "expo-haptics";
 import { CardImage } from "../components/CardImage";
 import { Link, useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useRef, useState, type ComponentRef } from "react";
+import { useCallback, useMemo, useRef, useState, type ComponentProps, type ComponentRef } from "react";
 import { AppState, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput, usePhotoOutput } from "react-native-vision-camera";
 import { PhotoRecognizer, useTextRecognition, type Text as OcrText } from "react-native-vision-camera-ocr-plus";
 import { createSynchronizable, scheduleOnRN } from "react-native-worklets";
+import { BinderPicker } from "../components/BinderPicker";
 import { BinderReview, type Pocket } from "../components/BinderReview";
 import { CardFixer, type PendingScan } from "../components/CardFixer";
 import { ScanHistory } from "../components/ScanHistory";
 import { GRIDS, splitPockets } from "../lib/binder";
 import { CONDITIONS, money, pickFinish, priceOf, type Condition } from "../lib/cards";
-import { addToCollection, getMeta, getPrices, logScans, printsInFamily, recordOwnedPrices, removeFromCollection, type CardRecord, type PriceData } from "../lib/db";
+import { askFeedback, feedbackPrefs, loadFeedback, scanFeedback } from "../lib/feedback";
+import { addToCollection, getMeta, listBinders, setMeta, getPrices, logScans, printsInFamily, recordOwnedPrices, removeFromCollection, type CardRecord, type PriceData } from "../lib/db";
 import { LiveScanGate } from "../lib/liveGate";
 import type { Features, GameKey } from "../lib/match";
 import { cameraFingerprints, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
@@ -60,6 +63,10 @@ export default function Scan() {
   const [pocketPrices, setPocketPrices] = useState<Map<number, PriceData>>(new Map());
   const [history, setHistory] = useState(false);
   const [undo, setUndo] = useState<{ label: string; run: () => void } | null>(null);
+  const [saveBinder, setSaveBinder] = useState<string | null>(null);
+  const [pickBinder, setPickBinder] = useState(false);
+  const [flash, setFlash] = useState<{ card: CardRecord; price: number | null; sure: boolean; key: number } | null>(null);
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showRawRef = useRef(false);
   showRawRef.current = showRaw;
@@ -86,6 +93,10 @@ export default function Scan() {
       setFocused(true);
       const sub = AppState.addEventListener("change", (s) => setAppActive(s === "active"));
       (async () => {
+        loadFeedback().catch(() => {});
+        // The binder scans are saved to, if it still exists
+        const sb = await getMeta("scanBinder");
+        setSaveBinder(sb && (await listBinders()).some((b) => b.name === sb) ? sb : null);
         const g = await enabledGames();
         setGames(g);
         setActive((a) => (a.length ? a.filter((x) => g.includes(x)) : g));
@@ -93,7 +104,7 @@ export default function Scan() {
         setHasData(ok);
         const { checkedAt } = await lastSync();
         if (ok && (!checkedAt || Date.now() - new Date(checkedAt).getTime() > 20 * 3600e3)) {
-          sync().catch(() => {}); // quiet daily price refresh; the Card data tab shows errors
+          sync().catch(() => {}); // quiet daily price refresh; the Settings tab shows errors
         }
       })();
       return () => {
@@ -120,8 +131,14 @@ export default function Scan() {
     const p = await toPending(card, alternatives, confident);
     setPending((xs) => [p, ...xs]);
     logScans([{ pid: card.pid, game: card.game, finish: p.finish, condition: p.condition }]).catch(() => {});
-    Haptics.notificationAsync(confident ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning);
+    scanFeedback(confident ? "sure" : "check");
     setStatus({ text: `Added ${card.name}`, tone: confident ? "good" : "warn" });
+    if (feedbackPrefs().flash) {
+      // Show the card big for a moment, so you can tell it's right without looking down
+      if (flashTimer.current) clearTimeout(flashTimer.current);
+      setFlash({ card, price: priceOf(p.prices, p.finish), sure: confident, key: Date.now() });
+      flashTimer.current = setTimeout(() => setFlash(null), 1400);
+    }
   }, [toPending]);
 
   const measureGuide = useCallback(() => {
@@ -230,7 +247,7 @@ export default function Scan() {
       setStatus({ text: `Reading… maybe ${top.name}`, read, tone: "warn" });
       if (now - unsure.current.since >= ASK_AFTER_MS) {
         unsure.current = null;
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        askFeedback();
         setReview({ options: dedupe(best.map((b) => b.card)).slice(0, 6), features });
       }
     } catch {
@@ -290,14 +307,15 @@ export default function Scan() {
 
   const saveAll = async () => {
     const saved = pending;
-    const items = saved.map((p) => ({ pid: p.card.pid, game: p.card.game, finish: p.finish, condition: p.condition, qty: 1, binder: null }));
+    const items = saved.map((p) => ({ pid: p.card.pid, game: p.card.game, finish: p.finish, condition: p.condition, qty: 1, binder: saveBinder }));
     await addToCollection(items);
     recordOwnedPrices().catch(() => {});
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setStatus({ text: `Saved ${saved.length} card${saved.length === 1 ? "" : "s"} to your collection`, tone: "good" });
+    const where = saveBinder ?? "your collection";
+    setStatus({ text: `Saved ${saved.length} card${saved.length === 1 ? "" : "s"} to ${where}`, tone: "good" });
     setPending([]);
     gate.current.reset();
-    offerUndo(`Saved ${saved.length} to your collection`, async () => {
+    offerUndo(`Saved ${saved.length} to ${where}`, async () => {
       await removeFromCollection(items);
       setPending(saved);
       setStatus({ text: "Save undone", tone: "warn" });
@@ -376,7 +394,7 @@ export default function Scan() {
     return (
       <SafeAreaView style={[s.fill, s.center]}>
         <Text style={s.text}>Pick your games and download card data first.</Text>
-        <Link href="/settings" style={[s.btn, s.btnText]}>Go to Card data</Link>
+        <Link href="/settings" style={[s.btn, s.btnText]}>Go to Settings</Link>
       </SafeAreaView>
     );
   }
@@ -410,7 +428,7 @@ export default function Scan() {
               </Pressable>
             )}
             <Pressable onPress={saveAll} disabled={!pending.length} style={[s.saveBtn, !pending.length && { opacity: 0.4 }]}>
-              <Text style={s.btnText}>Add to collection</Text>
+              <Text style={s.btnText}>{saveBinder ? "Save to binder" : "Add to collection"}</Text>
             </Pressable>
           </View>
         </View>
@@ -425,12 +443,13 @@ export default function Scan() {
           <Chip on label={condition} onPress={() => setCondition(CONDITIONS[(CONDITIONS.indexOf(condition) + 1) % CONDITIONS.length])} />
         </ScrollView>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipScroll} contentContainerStyle={s.topRow}>
-          <Chip on={torch} label="Light" onPress={() => setTorch(!torch)} />
-          <Chip on={paused} label={paused ? "Paused" : "Pause"} onPress={() => setPaused(!paused)} />
-          <Chip on={binder} label="Binder page" onPress={() => { setBinder(!binder); setStatus(null); }} />
+          <Chip icon="folder-outline" on={!!saveBinder} label={saveBinder ?? "No binder"} onPress={() => setPickBinder(true)} />
+          <Chip icon="flashlight" on={torch} label="Light" onPress={() => setTorch(!torch)} />
+          <Chip icon="pause" on={paused} label={paused ? "Paused" : "Pause"} onPress={() => setPaused(!paused)} />
+          <Chip icon="book-open-page-variant-outline" on={binder} label="Binder page" onPress={() => { setBinder(!binder); setStatus(null); }} />
           {binder && <Chip on label={grid.label} onPress={() => setGridIdx((gridIdx + 1) % GRIDS.length)} />}
-          <Chip label="History" onPress={() => setHistory(true)} />
-          <Chip on={showRaw} label="Text" onPress={() => setShowRaw(!showRaw)} />
+          <Chip icon="history" label="History" onPress={() => setHistory(true)} />
+          <Chip icon="text-recognition" on={showRaw} label="Text" onPress={() => setShowRaw(!showRaw)} />
         </ScrollView>
 
         {/* Card guide and live status */}
@@ -461,6 +480,15 @@ export default function Scan() {
           </View>
           {showRaw && !!raw && (
             <Text style={s.rawText} numberOfLines={10}>{raw}</Text>
+          )}
+          {flash && (
+            <View key={flash.key} style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]}>
+            <View style={s.flash}>
+              <CardImage card={flash.card} width={150} size="large" style={[s.flashImg, { borderColor: flash.sure ? C.good : C.warn }]} />
+              <Text style={s.flashName} numberOfLines={1}>{flash.card.name}</Text>
+              <Text style={s.flashPrice}>{money(flash.price)}{flash.sure ? "" : " · check printing"}</Text>
+            </View>
+            </View>
           )}
         </View>
         )}
@@ -551,6 +579,14 @@ export default function Scan() {
           onRetake={() => setPockets(null)}
         />
       )}
+      {pickBinder && (
+        <BinderPicker
+          title="Save scanned cards to"
+          current={saveBinder}
+          onPick={(b) => { setSaveBinder(b); setMeta("scanBinder", b ?? "").catch(() => {}); setPickBinder(false); }}
+          onClose={() => setPickBinder(false)}
+        />
+      )}
       {history && <ScanHistory onRestore={restoreFromHistory} onClose={() => setHistory(false)} />}
     </View>
   );
@@ -569,10 +605,13 @@ function dedupe(cards: CardRecord[]) {
   return cards.filter((c) => (seen.has(c.pid) ? false : (seen.add(c.pid), true)));
 }
 
-function Chip({ label, on, onPress }: { label: string; on?: boolean; onPress: () => void }) {
+type IconName = ComponentProps<typeof MaterialCommunityIcons>["name"];
+
+function Chip({ label, on, icon, onPress }: { label: string; on?: boolean; icon?: IconName; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={[s.chip, on && s.chipOn]} hitSlop={4}>
-      <Text style={s.chipText}>{label}</Text>
+    <Pressable onPress={onPress} style={[s.chip, on && s.chipOn]} hitSlop={4} accessibilityLabel={label}>
+      {icon && <MaterialCommunityIcons name={icon} size={15} color="white" />}
+      <Text style={s.chipText} numberOfLines={1}>{label}</Text>
     </Pressable>
   );
 }
@@ -603,7 +642,7 @@ const s = StyleSheet.create({
   saveBtn: { backgroundColor: C.accent, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
   chipScroll: { flexGrow: 0 },
   topRow: { flexDirection: "row", gap: 6, paddingHorizontal: 10, paddingTop: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: "rgba(0,0,0,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.2)" },
+  chip: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: 170, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: "rgba(0,0,0,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.2)" },
   chipOn: { backgroundColor: "rgba(79,140,255,0.85)", borderColor: C.accent },
   chipText: { color: "white", fontSize: 13 },
   guideWrap: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 8 },
@@ -615,6 +654,10 @@ const s = StyleSheet.create({
   pocketGuide: { flex: 1, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.45)" },
   shutter: { marginTop: 12, width: 68, height: 68, borderRadius: 34, borderWidth: 4, borderColor: "white", alignItems: "center", justifyContent: "center" },
   shutterInner: { width: 52, height: 52, borderRadius: 26, backgroundColor: "white" },
+  flash: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.78)", padding: 12, borderRadius: 16, gap: 4, maxWidth: "80%" },
+  flashImg: { borderRadius: 10, borderWidth: 3 },
+  flashName: { color: "white", fontWeight: "700", fontSize: 16 },
+  flashPrice: { color: C.good, fontWeight: "700" },
   undoBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, backgroundColor: "#2b3242", paddingHorizontal: 14, paddingVertical: 10 },
   undoText: { color: C.text, flex: 1 },
   rawText: { color: "#e0e0e0", fontSize: 10, marginTop: 6, backgroundColor: "rgba(0,0,0,0.75)", padding: 6, borderRadius: 6, maxWidth: "90%" },
