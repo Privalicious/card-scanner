@@ -16,7 +16,7 @@ export class LiveScanGate {
    * key: what the frame shows (a card id, or a name when the printing is unclear), null for nothing.
    * Returns true when this read should be added as a new scan.
    */
-  push(key: string | number | null, confident: boolean, now = Date.now()): boolean {
+  push(key: string | number | null, confident: boolean, now = Date.now(), needed = this.needed): boolean {
     if (key == null) {
       if (now - this.lastSeenAt > this.clearAfterMs) {
         this.lastAdded = null;
@@ -33,7 +33,7 @@ export class LiveScanGate {
       this.streakKey = k;
       this.streak = 1;
     }
-    if (this.streak >= this.needed && k !== this.lastAdded) {
+    if (this.streak >= needed && k !== this.lastAdded) {
       this.lastAdded = k;
       return true;
     }

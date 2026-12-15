@@ -104,7 +104,37 @@ export async function findCandidates(
     );
   };
 
-  const precise = mode === "loose" ? [] : await query(numKeys, prefixes.filter((p) => p.length > 3), 4000);
+  // Precise: the full names read, plus cards with a matching number whose name starts
+  // the same way (catches a misread later in the name). A bare number such as "2"
+  // matches thousands of cards, so numbers alone are only used when no name was read.
+  const names = prefixes.filter((p) => p.length > 3);
+  const shorts = prefixes.filter((p) => p.length <= 3);
+  let precise: CardRecord[] = [];
+  if (mode !== "loose") {
+    if (names.length || shorts.length) {
+      const clauses: string[] = [];
+      const params: (string | number)[] = [...games];
+      for (const p of names) {
+        clauses.push("(c.norm >= ? AND c.norm < ?)");
+        params.push(...range(p));
+      }
+      if (numKeys.length) {
+        // First letter + number: still selective, and survives a misread in the 2nd or 3rd letter
+        for (const p of new Set(shorts.map((x) => x[0]))) {
+          clauses.push(`(c.norm >= ? AND c.norm < ? AND c.num_key IN (${numKeys.map(() => "?").join(",")}))`);
+          params.push(...range(p), ...numKeys);
+        }
+      }
+      if (clauses.length) {
+        precise = await db.getAllAsync<CardRecord>(
+          `${CARD_SELECT} WHERE c.game IN (${g}) AND (${clauses.join(" OR ")}) LIMIT 800`,
+          params,
+        );
+      }
+    } else {
+      precise = await query(numKeys, [], 1500);
+    }
+  }
   const loose = mode === "precise" ? [] : await query([], prefixes.filter((p) => p.length <= 3), 1500);
   const seen = new Set(precise.map((c) => c.pid));
   return [...precise, ...loose.filter((c) => !seen.has(c.pid))];

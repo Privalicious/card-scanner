@@ -17,7 +17,7 @@ import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
 import { C } from "../lib/theme";
 
 /** How long a card must read the same uncertain way before scanning stops to ask. */
-const ASK_AFTER_MS = 1500;
+const ASK_AFTER_MS = 900;
 
 interface Review {
   options: CardRecord[];
@@ -117,7 +117,8 @@ export default function Scan() {
         unsure.current = null;
         const key = confident ? `p:${top.pid}` : `n:${top.norm}`;
         setStatus({ text: `${top.name}${confident ? "" : " (checking printing…)"}`, read });
-        if (gate.current.push(key, true)) {
+        // Name and number both matched: one read is enough. Name only: wait for a second read.
+        if (gate.current.push(key, true, Date.now(), confident ? 1 : 2)) {
           // Name-only matches are added as the newest printing, marked to check
           await add(top, best.map((b) => b.card), confident);
         }

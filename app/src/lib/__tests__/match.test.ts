@@ -108,11 +108,20 @@ const haveCatalogs = games.every((g) => existsSync(`${CAT}/${g}.json.gz`));
         ];
         const f = extractFeatures(lines);
         const { numKeys, prefixes } = lookupKeys(f);
+        // Mirrors the app: precise lookup (full names, or short prefix + number), loose prefix only if needed
+        const names = prefixes.filter((p) => p.length > 3);
+        const shorts = prefixes.filter((p) => p.length <= 3);
         const cands = new Map<number, CandidateCard>();
-        for (const k of numKeys) for (const c of byNum.get(k) ?? []) cands.set(c.pid, c);
-        for (const p of prefixes)
-          for (const c of byPrefix.get(p.slice(0, 3)) ?? []) if (c.norm.startsWith(p)) cands.set(c.pid, c);
-        const s = scoreCandidates(f, [...cands.values()]);
+        if (names.length || shorts.length) {
+          for (const p of names) for (const c of byPrefix.get(p.slice(0, 3)) ?? []) if (c.norm.startsWith(p)) cands.set(c.pid, c);
+          const letters = new Set(shorts.map((x) => x[0]));
+          for (const k of numKeys) for (const c of byNum.get(k) ?? []) if (letters.has(c.norm[0])) cands.set(c.pid, c);
+        } else for (const k of numKeys) for (const c of byNum.get(k) ?? []) cands.set(c.pid, c);
+        let s = scoreCandidates(f, [...cands.values()]);
+        if (!(s.length && (isConfident(s) || isNameConfident(s) || s[0].name >= 0.95))) {
+          for (const p of shorts) for (const c of byPrefix.get(p) ?? []) cands.set(c.pid, c);
+          s = scoreCandidates(f, [...cands.values()]);
+        }
         const top = s[0]?.card;
         if (top?.pid === target.pid) right++;
         else if (top && top.norm === target.norm && top.numKey === target.numKey) sameName++;
