@@ -15,6 +15,7 @@ import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { fingerprintJpeg, needsPrint } from "./prints.ts";
+import { buildDictionary, loadTcgdexSets } from "./jpnames.ts";
 
 const USER_AGENT = "card-scanner-data/0.1";
 const TCGCSV = "https://tcgcsv.com/tcgplayer";
@@ -512,6 +513,17 @@ async function main() {
       await writeFile(join(outDir, `${game}-prints.json`), buf);
       entry.prints = { file: `${game}-prints.json`, bytes: buf.length, sha: sha(buf), count: Object.keys(prints).length };
       log(`${game}: ${Object.keys(prints).length} print fingerprints`);
+    }
+    if (game === "pokemonjp") {
+      try {
+        const names = buildDictionary(sets, cards, await loadTcgdexSets());
+        const buf = gzipSync(JSON.stringify({ game, generatedAt, source: "tcgdex.dev", names }), { level: 9 });
+        await writeFile(join(outDir, `${game}-names.json.gz`), buf);
+        entry.names = { file: `${game}-names.json.gz`, bytes: buf.length, sha: sha(buf), count: Object.keys(names).length };
+        log(`${game}: ${Object.keys(names).length} Japanese names`);
+      } catch (e) {
+        log(`${game}: no Japanese names (${(e as Error).message})`);
+      }
     }
     (manifest.games as any)[game] = entry;
     log(`${game}: catalog ${(catGz.length / 1024).toFixed(0)} KB, prices ${(priceGz.length / 1024).toFixed(0)} KB`);

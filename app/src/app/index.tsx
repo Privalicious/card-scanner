@@ -21,6 +21,7 @@ import { readChecks, type Features, type GameKey } from "../lib/match";
 import { artMargin, cameraFingerprints, MIN_MARGIN, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
 import { matchLines, matchText, rawLines } from "../lib/scanner";
 import { insideGuide } from "../lib/ocrLayout";
+import { loadJpNames } from "../lib/jpNames";
 import { loadSellThreshold, sellSort } from "../lib/sell";
 import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
 import { GradButton, frameBorder } from "../components/Themed";
@@ -71,6 +72,7 @@ export default function Scan() {
   // Sell sorter: show everything, only cards worth listing, or only bulk
   const [sellView, setSellView] = useState<"all" | "list" | "bulk">("all");
   const [sellAt, setSellAt] = useState(1);
+  const [jpReady, setJpReady] = useState(false);
   const [fixing, setFixing] = useState<PendingScan | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const [raw, setRaw] = useState("");
@@ -114,6 +116,7 @@ export default function Scan() {
       (async () => {
         loadFeedback().catch(() => {});
         loadSellThreshold().then(setSellAt).catch(() => {});
+        loadJpNames().then(setJpReady).catch(() => {});
         // The binder scans are saved to, if it still exists
         const sb = await getMeta("scanBinder");
         setSaveBinder(sb && (await listBinders()).some((b) => b.name === sb) ? sb : null);
@@ -295,7 +298,16 @@ export default function Scan() {
     }
   }, [add, checkArt]);
 
-  const { scanText } = useTextRecognition({ language: "latin", frameSkipThreshold: 2, useLightweightMode: true });
+  // With Pokémon JP on, the Japanese reader runs (it reads Latin letters and numbers too, a little slower);
+  // otherwise the faster Latin-only one. The options must keep their identity, or a new reader is made every render.
+  const readJapanese = active.includes("pokemonjp") && jpReady;
+  const ocrOptions = useMemo(
+    () => (readJapanese
+      ? { language: "japanese" as const, frameSkipThreshold: 2 }
+      : { language: "latin" as const, frameSkipThreshold: 2, useLightweightMode: true }),
+    [readJapanese],
+  );
+  const { scanText } = useTextRecognition(ocrOptions);
   const frameOutput = useFrameOutput({
     pixelFormat: "rgb", // required by the OCR plugin on Android
     // Full-HD frames: small text (collector numbers, set codes, dark card frames) reads far better than at preview size

@@ -1,3 +1,4 @@
+import { translateLines } from "./jpNames";
 import type { Text } from "react-native-vision-camera-ocr-plus";
 import { findCandidates, type CardRecord } from "./db";
 import { extractFeatures, isConfident, isNameConfident, lookupKeys, scoreCandidates, type Features, type GameKey, type Scored, type ScoreOptions } from "./match";
@@ -25,7 +26,8 @@ export async function matchText(result: Text, games: GameKey[], opts: ScoreOptio
   // The camera often delivers the same reading several frames in a row; reuse the match
   const key = `${games.join(",")}|${opts.pattern ?? ""}|${result.resultText}`;
   if (last?.key === key) return last.result;
-  const lines = rawLines(result);
+  // Japanese names become the English names the catalog uses
+  const lines = translateLines(rawLines(result));
   const out = await matchLines(keep ? keep(lines) : lines, games, opts);
   last = { key, result: out };
   return out;

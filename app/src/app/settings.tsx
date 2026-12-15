@@ -169,8 +169,8 @@ export default function Settings() {
       {!!backupMsg && <Text style={[s.dim, { marginTop: 6 }]}>{backupMsg}</Text>}
 
       <Text style={[s.dim, { marginTop: 24 }]}>
-        Japanese Pokémon cards are listed by TCGplayer under their English names. Cards in other languages are found by
-        the set code and collector number printed at the bottom.
+        With Pokémon JP on, the scanner reads Japanese card names (names from TCGdex, matched to TCGplayer's English
+        listings). Cards in other languages are found by the set code and collector number printed at the bottom.
       </Text>
       <Text style={[s.dim, { marginTop: 12 }]}>
         Prices are TCGplayer market prices (near mint), refreshed daily via tcgcsv.com. Magic images from Scryfall.
