@@ -6,7 +6,7 @@ import { CardImage } from "../components/CardImage";
 import { FilterSheet } from "../components/FilterSheet";
 import { money, rarityLabel } from "../lib/cards";
 import { cardsInSet, getMoves, getPrices, listSets, ownedPids, searchByName, type CardRecord, type PriceData, type SetSummary } from "../lib/db";
-import { activeCount, applyFilters, DEFAULT_FILTERS, percent, rarityCounts, SORT_LABELS, type Filters, type Row } from "../lib/filters";
+import { activeCount, applyFilters, DEFAULT_FILTERS, percent, rarityCounts, SORT_SHORT, type Filters, type Row } from "../lib/filters";
 import type { GameKey } from "../lib/match";
 import { enabledGames, GAME_LABELS } from "../lib/sync";
 import { normalize } from "../lib/text";
@@ -93,6 +93,10 @@ export default function Browse() {
   }, [sets, setFilter]);
 
   const searching = normalize(query).length >= 2;
+  // A new search starts with no filters from the set you were in (sort and foil carry over)
+  useEffect(() => {
+    if (searching) setFilters((f) => ({ ...DEFAULT_FILTERS, sort: f.sort, foil: f.foil }));
+  }, [searching]);
   const rows = useMemo(() => applyFilters(cards, prices, owned, moves, filters), [cards, prices, owned, moves, filters]);
   const rarities = useMemo(() => rarityCounts(cards), [cards]);
   const setValue = useMemo(() => rows.reduce((sum, r) => sum + (r.price ?? 0), 0), [rows]);
@@ -178,7 +182,7 @@ export default function Browse() {
               </Text>
             </Pressable>
             <Pressable onPress={() => setSheet(true)} style={s.toolBtn}>
-              <Text style={s.toolText} numberOfLines={1}>{SORT_LABELS[filters.sort]}</Text>
+              <Text style={s.toolText} numberOfLines={1}>{SORT_SHORT[filters.sort]}</Text>
             </Pressable>
             <View style={s.seg}>
               <Pressable onPress={() => setGrid(true)} style={[s.segItem, grid && s.segOn]} accessibilityLabel="Grid view">

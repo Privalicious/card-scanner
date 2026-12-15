@@ -86,10 +86,10 @@ export function FilterSheet({ visible, value, rarities, isMagic, hasMoves, count
           <View style={{ flexDirection: "row", gap: 12 }}>
             <Section label="Price" style={{ flex: 1 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <TextInput value={min} onChangeText={(t) => { setMin(t); set({ min: num(t) }); }} placeholder="$ Min" placeholderTextColor={C.dim}
+                <TextInput value={min} onChangeText={(t) => { setMin(t); set({ min: num(t) }); }} placeholder="Min $" placeholderTextColor={C.dim}
                   keyboardType="decimal-pad" style={s.input} accessibilityLabel="Minimum price" />
                 <Text style={s.dim}>to</Text>
-                <TextInput value={max} onChangeText={(t) => { setMax(t); set({ max: num(t) }); }} placeholder="$ Max" placeholderTextColor={C.dim}
+                <TextInput value={max} onChangeText={(t) => { setMax(t); set({ max: num(t) }); }} placeholder="Max $" placeholderTextColor={C.dim}
                   keyboardType="decimal-pad" style={s.input} accessibilityLabel="Maximum price" />
               </View>
             </Section>
@@ -130,7 +130,7 @@ function wrap(children: React.ReactNode, cols: number) {
 function Toggle({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={[s.toggle, on && s.toggleOn]} accessibilityRole="button" accessibilityState={{ selected: on }}>
-      <Text style={[s.toggleText, on && s.toggleTextOn]} numberOfLines={1}>{label}</Text>
+      <Text style={[s.toggleText, on && s.toggleTextOn]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{label}</Text>
     </Pressable>
   );
 }
@@ -156,9 +156,9 @@ const s = StyleSheet.create({
   reset: { color: C.accent, fontWeight: "600", fontSize: 15 },
   label: { color: C.dim, fontSize: 12, fontWeight: "600", letterSpacing: 0.8, textTransform: "uppercase" },
   grid: { flexDirection: "row", flexWrap: "wrap", margin: -4 },
-  toggle: { height: 40, borderRadius: 10, borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 6 },
+  toggle: { minHeight: 40, borderRadius: 10, borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 6 },
   toggleOn: { borderColor: C.accent, backgroundColor: "rgba(79,140,255,0.15)" },
-  toggleText: { color: C.text, fontSize: 13 },
+  toggleText: { color: C.text, fontSize: 12, textAlign: "center" },
   toggleTextOn: { color: C.accent, fontWeight: "600" },
   input: { flex: 1, height: 40, borderRadius: 10, backgroundColor: C.bg, color: C.text, paddingHorizontal: 10, fontSize: 14 },
   dim: { color: C.dim },

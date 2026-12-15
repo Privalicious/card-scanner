@@ -446,7 +446,7 @@ export default function Scan() {
             <View style={s.statusBox} pointerEvents="none">
               <Text style={s.statusText} numberOfLines={2}>{binderBusy ? "Reading the page…" : status?.text ?? `Fit the ${grid.label} page in the frame, then take the photo`}</Text>
             </View>
-            <Pressable onPress={shoot} disabled={binderBusy} style={[s.shutter, binderBusy && { opacity: 0.4 }]} accessibilityLabel="Take photo of the page">
+            <Pressable onPress={shoot} disabled={binderBusy} style={[s.shutter, binderBusy && { opacity: 0.4 }]} accessibilityLabel="Take photo of the page" hitSlop={10}>
               <View style={s.shutterInner} />
             </Pressable>
           </View>
@@ -475,7 +475,7 @@ export default function Scan() {
         )}
 
         {/* Scanned list */}
-        <View style={s.list}>
+        <View style={[s.list, binder && { height: 0 }]}>
           <FlatList
             data={pending}
             keyExtractor={(p) => p.key}
@@ -611,9 +611,9 @@ const s = StyleSheet.create({
   statusBox: { marginTop: 8, backgroundColor: "rgba(0,0,0,0.7)", paddingHorizontal: 12, paddingVertical: 5, borderRadius: 8, alignItems: "center", maxWidth: "90%" },
   statusText: { color: "white", fontWeight: "600" },
   readText: { color: C.dim, fontSize: 11 },
-  page: { height: "80%", borderWidth: 2, borderColor: "rgba(255,255,255,0.75)", borderRadius: 10, overflow: "hidden" },
+  page: { height: "72%", maxWidth: "94%", borderWidth: 2, borderColor: "rgba(255,255,255,0.75)", borderRadius: 10, overflow: "hidden" },
   pocketGuide: { flex: 1, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.45)" },
-  shutter: { position: "absolute", bottom: 10, width: 68, height: 68, borderRadius: 34, borderWidth: 4, borderColor: "white", alignItems: "center", justifyContent: "center" },
+  shutter: { marginTop: 12, width: 68, height: 68, borderRadius: 34, borderWidth: 4, borderColor: "white", alignItems: "center", justifyContent: "center" },
   shutterInner: { width: 52, height: 52, borderRadius: 26, backgroundColor: "white" },
   undoBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, backgroundColor: "#2b3242", paddingHorizontal: 14, paddingVertical: 10 },
   undoText: { color: C.text, flex: 1 },

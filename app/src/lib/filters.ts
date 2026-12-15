@@ -30,6 +30,11 @@ export const SORT_LABELS: Record<SortKey, string> = {
   losers: "Biggest drops",
 };
 
+/** Short versions for the sort button. */
+export const SORT_SHORT: Record<SortKey, string> = {
+  number: "Sort: number", name: "Sort: name", high: "Price ↓", low: "Price ↑", gainers: "Gainers", losers: "Drops",
+};
+
 /** How many filters differ from the defaults (sort not counted). */
 export function activeCount(f: Filters): number {
   return (
