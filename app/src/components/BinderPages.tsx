@@ -14,7 +14,7 @@ export function BinderPages({ rows, onOpen }: { rows: Row[]; onOpen: (index: num
   const pages: Row[][] = [];
   for (let i = 0; i < rows.length; i += PER_PAGE) pages.push(rows.slice(i, i + PER_PAGE));
   const inner = width - 24 - 20; // page margin and padding
-  const pocket = (inner - 2 * 8) / 3;
+  const pocket = Math.floor((inner - 2 - 2 * 8) / 3); // minus the page border, so three fit a row
   const owned = (p: Row[]) => p.filter((r) => r.owned).length;
   return (
     <View style={{ flex: 1 }}>

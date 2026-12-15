@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Animated, View } from "react-native";
+import { Animated, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Polygon, Stop, Text as SvgText } from "react-native-svg";
 import { money } from "../lib/cards";
 import { C } from "../lib/theme";
 
-const W = 300, H = 150, PX = W / 2, PY = 34, ARM = 112, ROPE = 38, MAX_TILT = 14;
+const H = 162, PY = 46, ROPE = 38, MAX_TILT = 14;
 
 /** Tilt in degrees: positive lowers the right pan ("You get"). Grows with the gap as a share of the bigger side. */
 export function tiltFor(give: number, get: number) {
@@ -15,6 +15,8 @@ export function tiltFor(give: number, get: number) {
 
 /** A balance scale: what you give on the left pan, what you get on the right; the heavier side sinks. */
 export function TradeScale({ give, get }: { give: number; get: number }) {
+  const { width: screen } = useWindowDimensions();
+  const W = Math.min(300, screen - 48), PX = W / 2, ARM = W / 2 - 38;
   const target = tiltFor(give, get);
   const anim = useRef(new Animated.Value(0)).current;
   const [deg, setDeg] = useState(0);
