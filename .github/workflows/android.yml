@@ -50,9 +50,31 @@ jobs:
 
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
+      # One APK per processor type keeps the phone download small (arm64 covers
+      # almost every Android phone; x86_64 is only for the emulator test).
+      - name: Split APKs by processor type
+        working-directory: app/android
+        run: |
+          python3 - <<'PY'
+          p = "app/build.gradle"
+          s = open(p).read()
+          split = """
+              splits {
+                  abi {
+                      enable true
+                      reset()
+                      include "arm64-v8a", "x86_64"
+                      universalApk false
+                  }
+              }
+          """
+          s = s.replace("\nandroid {\n", "\nandroid {\n" + split, 1)
+          open(p, "w").write(s)
+          PY
+          grep -n "splits" app/build.gradle
       - name: Build release APK
         working-directory: app/android
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
 
       # Without these secrets the APK is signed with React Native's standard
       # debug key, which is the same on every build, so updates still install.
@@ -61,21 +83,27 @@ jobs:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           KS_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          APK=android/app/build/outputs/apk/release/app-release.apk
+          OUT=android/app/build/outputs/apk/release
+          ls -la $OUT
           if [ -n "$KS_B64" ]; then
             echo "$KS_B64" | base64 -d > /tmp/release.jks
             BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
-            $BT/apksigner sign --ks /tmp/release.jks --ks-pass env:KS_PW --out /tmp/signed.apk "$APK"
-            mv /tmp/signed.apk "$APK"
+            for APK in $OUT/*.apk; do
+              $BT/apksigner sign --ks /tmp/release.jks --ks-pass env:KS_PW --out /tmp/signed.apk "$APK"
+              mv /tmp/signed.apk "$APK"
+            done
             rm /tmp/release.jks
           fi
-          cp "$APK" /tmp/card-scanner.apk
+          cp $OUT/app-arm64-v8a-release.apk /tmp/card-scanner.apk
+          cp $OUT/app-x86_64-release.apk /tmp/card-scanner-emulator.apk
 
       - name: Keep APK on the run (for testing a pull request)
         uses: actions/upload-artifact@v4
         with:
           name: card-scanner-apk
-          path: /tmp/card-scanner.apk
+          path: |
+            /tmp/card-scanner.apk
+            /tmp/card-scanner-emulator.apk
 
       - name: Publish APK
         if: github.ref == 'refs/heads/main'
@@ -126,7 +154,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
           script: |
-            adb install -r apk/card-scanner.apk
+            adb install -r apk/card-scanner-emulator.apk
             adb logcat -c
             adb shell pm grant com.privalicious.cardscanner android.permission.CAMERA || true
             adb shell monkey -p com.privalicious.cardscanner -c android.intent.category.LAUNCHER 1
