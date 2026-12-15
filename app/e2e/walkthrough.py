@@ -110,7 +110,7 @@ tap(r"^Pok")
 time.sleep(3)
 tap(r"^Riftbound$")
 time.sleep(3)
-tap(r"Origins")
+tap(r"^Radiance$")
 time.sleep(4)
 shot("set-list")
 tap(r"^Filters")
@@ -135,7 +135,7 @@ if pos:
     tap(r"^Add .* to collection")
     shot("card-added")
     tap(r"^Close$")
-adb("shell", "input", "keyevent", "4")  # back to all sets
+tap(r"All sets")
 time.sleep(2)
 shot("back-to-sets")
 
@@ -143,8 +143,9 @@ shot("back-to-sets")
 tap(r"Search all")
 adb("shell", "input", "text", "jinx")
 time.sleep(4)
+adb("shell", "input", "keyevent", "111")  # hide the keyboard (Escape)
+time.sleep(1)
 shot("search")
-adb("shell", "input", "keyevent", "4")
 
 # Collection and want list
 tap(r"^Collection")
@@ -165,14 +166,17 @@ tap(r"^Binder page")
 tap(r"^History")
 time.sleep(2)
 shot("history")
-adb("shell", "input", "keyevent", "4")
+tap(r"^Done$")
 time.sleep(2)
 shot("end")
 
 log = adb("logcat", "-d")
 with open(os.path.join(OUT, "logcat.txt"), "w") as f:
     f.write(log)
-js_errors = [l for l in log.splitlines() if re.search(r"ReactNativeJS.*(Error|TypeError|Unhandled|Warning: Each child)|FATAL EXCEPTION", l)]
+# The camera reports a cancelled focus/zoom when its screen is left; that is expected
+ignore = re.compile(r"OperationCanceledException|Camera is not active")
+js_errors = [l for l in log.splitlines()
+             if re.search(r"ReactNativeJS.*(Error|TypeError|Unhandled|Warning: Each child)|FATAL EXCEPTION", l) and not ignore.search(l)]
 for l in js_errors[:40]:
     print("JS:", l)
 if js_errors:

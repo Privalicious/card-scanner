@@ -14,7 +14,7 @@ const SHOWS: [Show, string][] = [["all", "All cards"], ["owned", "I own"], ["mis
 export function FilterSheet({ visible, value, rarities, isMagic, hasMoves, count, onDraft, onApply, onClose }: {
   visible: boolean;
   value: Filters;
-  rarities: [string, number][];
+  rarities: [string, number, string][];
   isMagic: boolean;
   hasMoves: boolean;
   count: (f: Filters) => number;
@@ -65,7 +65,7 @@ export function FilterSheet({ visible, value, rarities, isMagic, hasMoves, count
           {rarities.length > 0 && (
             <Section label="Rarity">
               <Grid cols={3}>
-                {rarities.map(([r, c]) => <Toggle key={r} on={f.rarities.includes(r)} label={`${r} ${c}`} onPress={() => set({ rarities: toggle(f.rarities, r) })} />)}
+                {rarities.map(([r, c, label]) => <Toggle key={r} on={f.rarities.includes(r)} label={`${label} ${c}`} onPress={() => set({ rarities: toggle(f.rarities, r) })} />)}
               </Grid>
             </Section>
           )}

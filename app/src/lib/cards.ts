@@ -65,3 +65,18 @@ export function tcgImageUrl(pid: number, size: "small" | "large" = "small"): str
 export function tcgplayerUrl(pid: number): string {
   return `https://www.tcgplayer.com/product/${pid}`;
 }
+
+const MTG_RARITY: Record<string, string> = { C: "Common", U: "Uncommon", R: "Rare", M: "Mythic", S: "Special", L: "Land", P: "Promo", T: "Token" };
+const RARITY_ORDER = ["Common", "Uncommon", "Rare", "Mythic", "Holo Rare", "Double Rare", "Epic", "Ultra Rare", "Illustration Rare",
+  "Special Illustration Rare", "Hyper Rare", "Secret Rare", "Showcase", "Special", "Promo", "Land", "Token"];
+
+/** TCGplayer's rarity as a word (Magic uses single letters there). */
+export function rarityLabel(game: string, rarity: string): string {
+  return (game === "mtg" && MTG_RARITY[rarity]) || rarity;
+}
+
+/** Sort key for rarities: common first, unknown ones after the known ones. */
+export function rarityRank(label: string): number {
+  const i = RARITY_ORDER.indexOf(label);
+  return i < 0 ? RARITY_ORDER.length : i;
+}

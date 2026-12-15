@@ -1,4 +1,4 @@
-import { pickFinish, priceOf } from "./cards";
+import { pickFinish, priceOf, rarityLabel, rarityRank } from "./cards";
 import type { CardRecord, PriceData } from "./db";
 
 export type SortKey = "number" | "high" | "low" | "name" | "gainers" | "losers";
@@ -47,11 +47,14 @@ export interface Row {
   owned: boolean;
 }
 
-/** Rarities in these cards, most common first, with counts. */
-export function rarityCounts(cards: CardRecord[]): [string, number][] {
+/** Rarities in these cards (raw value, label, count), common to rare. */
+export function rarityCounts(cards: CardRecord[]): [string, number, string][] {
   const m = new Map<string, number>();
-  for (const c of cards) if (c.rarity) m.set(c.rarity, (m.get(c.rarity) ?? 0) + 1);
-  return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  for (const c of cards) if (c.rarity && c.rarity !== "None") m.set(c.rarity, (m.get(c.rarity) ?? 0) + 1);
+  const game = cards[0]?.game ?? "";
+  return [...m.entries()]
+    .map(([r, n]) => [r, n, rarityLabel(game, r)] as [string, number, string])
+    .sort((a, b) => rarityRank(a[2]) - rarityRank(b[2]) || b[1] - a[1]);
 }
 
 const collectorNumber = (x: string) => {

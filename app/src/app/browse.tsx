@@ -4,7 +4,7 @@ import { BackHandler, FlatList, Pressable, StyleSheet, Text, TextInput, View, us
 import { CardDetail } from "../components/CardDetail";
 import { CardImage } from "../components/CardImage";
 import { FilterSheet } from "../components/FilterSheet";
-import { money } from "../lib/cards";
+import { money, rarityLabel } from "../lib/cards";
 import { cardsInSet, getMoves, getPrices, listSets, ownedPids, searchByName, type CardRecord, type PriceData, type SetSummary } from "../lib/db";
 import { activeCount, applyFilters, DEFAULT_FILTERS, percent, rarityCounts, SORT_LABELS, type Filters, type Row } from "../lib/filters";
 import type { GameKey } from "../lib/match";
@@ -115,7 +115,7 @@ export default function Browse() {
       <View style={{ flex: 1 }}>
         <Text style={s.name} numberOfLines={1}>{item.card.name}</Text>
         <Text style={s.dim} numberOfLines={1}>
-          {searching ? `${item.card.setName} · ` : ""}#{item.card.number} · {item.card.rarity}
+          {searching ? `${item.card.setName} · ` : ""}{item.card.number ? `#${item.card.number} · ` : ""}{rarityLabel(item.card.game, item.card.rarity)}
           {item.owned ? <Text style={{ color: C.good }}> · Owned</Text> : null}
         </Text>
       </View>

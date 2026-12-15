@@ -38,4 +38,4 @@ test("movers", () => {
   expect(run({ sort: "gainers" })).toEqual([1]);
   expect(run({ sort: "losers" })).toEqual([3]);
 });
-test("rarity counts", () => expect(rarityCounts(cards)[0]).toEqual(["Common", 2]));
+test("rarity counts", () => expect(rarityCounts(cards)[0]).toEqual(["Common", 2, "Common"]));

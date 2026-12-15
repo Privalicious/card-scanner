@@ -2,7 +2,7 @@ import * as Haptics from "expo-haptics";
 import { CardImage } from "./CardImage";
 import { useState } from "react";
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { CONDITIONS, finishesFor, money, pickFinish, priceOf, tcgplayerUrl, type Condition } from "../lib/cards";
+import { CONDITIONS, finishesFor, money, pickFinish, priceOf, rarityLabel, tcgplayerUrl, type Condition } from "../lib/cards";
 import { addToCollection, addWant, recordOwnedPrices, type CardRecord, type PriceData } from "../lib/db";
 import { GAME_LABELS } from "../lib/sync";
 import { C } from "../lib/theme";
@@ -38,7 +38,7 @@ export function CardDetail({ card, prices, onClose }: { card: CardRecord; prices
               <Text style={s.name}>{card.name}</Text>
               <Text style={s.dim}>{GAME_LABELS[card.game]}</Text>
               <Text style={s.dim}>{card.setName} ({card.setAbbr})</Text>
-              <Text style={s.dim}>#{card.number} · {card.rarity}</Text>
+              <Text style={s.dim}>{card.number ? `#${card.number} · ` : ""}{rarityLabel(card.game, card.rarity)}</Text>
             </View>
           </View>
 

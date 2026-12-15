@@ -415,20 +415,23 @@ export default function Scan() {
           </View>
         </View>
 
-        <View style={s.topRow}>
+        {/* What is being scanned, then scanner tools; each a single scrolling row */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipScroll} contentContainerStyle={s.topRow}>
           {games.map((g) => (
             <Chip key={g} on={active.includes(g)} label={GAME_LABELS[g]}
               onPress={() => setActive((a) => (a.includes(g) ? (a.length > 1 ? a.filter((x) => x !== g) : a) : [...a, g]))} />
           ))}
           <Chip on={foil} label={foil ? "Foil" : "Non-foil"} onPress={() => setFoil(!foil)} />
           <Chip on label={condition} onPress={() => setCondition(CONDITIONS[(CONDITIONS.indexOf(condition) + 1) % CONDITIONS.length])} />
+        </ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipScroll} contentContainerStyle={s.topRow}>
           <Chip on={torch} label="Light" onPress={() => setTorch(!torch)} />
           <Chip on={paused} label={paused ? "Paused" : "Pause"} onPress={() => setPaused(!paused)} />
           <Chip on={binder} label="Binder page" onPress={() => { setBinder(!binder); setStatus(null); }} />
           {binder && <Chip on label={grid.label} onPress={() => setGridIdx((gridIdx + 1) % GRIDS.length)} />}
           <Chip label="History" onPress={() => setHistory(true)} />
           <Chip on={showRaw} label="Text" onPress={() => setShowRaw(!showRaw)} />
-        </View>
+        </ScrollView>
 
         {/* Card guide and live status */}
         {binder ? (
@@ -598,8 +601,9 @@ const s = StyleSheet.create({
   tally: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: "rgba(20,22,28,0.92)", paddingHorizontal: 14, paddingVertical: 8 },
   tallyBig: { color: C.good, fontSize: 24, fontWeight: "700" },
   saveBtn: { backgroundColor: C.accent, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
-  topRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 10, paddingTop: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: "rgba(0,0,0,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.2)" },
+  chipScroll: { flexGrow: 0 },
+  topRow: { flexDirection: "row", gap: 6, paddingHorizontal: 10, paddingTop: 8 },
+  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: "rgba(0,0,0,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.2)" },
   chipOn: { backgroundColor: "rgba(79,140,255,0.85)", borderColor: C.accent },
   chipText: { color: "white", fontSize: 13 },
   guideWrap: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 8 },
