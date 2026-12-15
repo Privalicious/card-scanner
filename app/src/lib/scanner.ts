@@ -1,6 +1,6 @@
 import type { Text } from "react-native-vision-camera-ocr-plus";
 import { findCandidates, type CardRecord } from "./db";
-import { extractFeatures, isConfident, isNameConfident, lookupKeys, scoreCandidates, type Features, type GameKey, type Scored } from "./match";
+import { extractFeatures, isConfident, isNameConfident, lookupKeys, scoreCandidates, type Features, type GameKey, type Scored, type ScoreOptions } from "./match";
 import { layouts, type RawLine } from "./ocrLayout";
 
 export interface ScanResult {
@@ -21,21 +21,18 @@ export function rawLines(result: Text): RawLine[] {
 
 let last: { key: string; result: ScanResult | null } | null = null;
 
-export async function matchText(result: Text, games: GameKey[]): Promise<ScanResult | null> {
+export async function matchText(result: Text, games: GameKey[], opts: ScoreOptions = {}, keep?: (lines: RawLine[]) => RawLine[]): Promise<ScanResult | null> {
   // The camera often delivers the same reading several frames in a row; reuse the match
-  const key = `${games.join(",")}|${result.resultText}`;
+  const key = `${games.join(",")}|${opts.pattern ?? ""}|${result.resultText}`;
   if (last?.key === key) return last.result;
-  const out = await match(result, games);
+  const lines = rawLines(result);
+  const out = await matchLines(keep ? keep(lines) : lines, games, opts);
   last = { key, result: out };
   return out;
 }
 
-async function match(result: Text, games: GameKey[]): Promise<ScanResult | null> {
-  return matchLines(rawLines(result), games);
-}
-
 /** Identifies one card from its recognized text lines. */
-export async function matchLines(lines: RawLine[], games: GameKey[]): Promise<ScanResult | null> {
+export async function matchLines(lines: RawLine[], games: GameKey[], opts: ScoreOptions = {}): Promise<ScanResult | null> {
   const options = layouts(lines).map(extractFeatures);
   if (!options.length) return null;
 
@@ -53,7 +50,7 @@ export async function matchLines(lines: RawLine[], games: GameKey[]): Promise<Sc
   const pick = (candidates: CardRecord[]) => {
     let best: ScanResult | null = null;
     for (const features of options) {
-      const scored = scoreCandidates(features, candidates).slice(0, 8);
+      const scored = scoreCandidates(features, candidates, opts).slice(0, 8);
       if (!scored.length) continue;
       if (!best || scored[0].score > best.best[0].score) {
         best = { best: scored, confident: isConfident(scored), nameConfident: isNameConfident(scored), features };

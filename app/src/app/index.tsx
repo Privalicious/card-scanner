@@ -20,6 +20,7 @@ import { LiveScanGate } from "../lib/liveGate";
 import type { Features, GameKey } from "../lib/match";
 import { cameraFingerprints, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
 import { matchLines, matchText, rawLines } from "../lib/scanner";
+import { insideGuide } from "../lib/ocrLayout";
 import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
 import { GradButton, frameBorder } from "../components/Themed";
 import { C, display, L, label, themed } from "../lib/theme";
@@ -30,6 +31,14 @@ const sides = (c: string) => ({ borderTopColor: c, borderRightColor: c, borderBo
 const ASK_AFTER_MS = 900;
 /** How long a rune waits for an art check before falling back to the name alone. */
 const ART_WAIT_MS = 1500;
+/** Pokémon ball-pattern printings look the same to the camera's text reader; the person picks which they're scanning. */
+const PATTERNS = [
+  { key: "", label: "No ball pattern" },
+  { key: "poke ball", label: "Poké Ball pattern" },
+  { key: "master ball", label: "Master Ball pattern" },
+  { key: "energy", label: "Energy symbol pattern" },
+];
+const ART_WAIT_READ_MS = 700; // number read too: a short look at the art, then trust the number
 
 interface Review {
   options: CardRecord[];
@@ -51,6 +60,7 @@ export default function Scan() {
   const [active, setActive] = useState<GameKey[]>([]);
   const [hasData, setHasData] = useState<boolean | null>(null);
   const [foil, setFoil] = useState(false);
+  const [pattern, setPattern] = useState("");
   const [condition, setCondition] = useState<Condition>("NM");
   const [torch, setTorch] = useState(false);
   const [status, setStatus] = useState<{ text: string; read?: string; tone?: "good" | "warn" } | null>(null);
@@ -87,8 +97,8 @@ export default function Scan() {
   const thumbs = useRef<{ data: number[]; at: number } | null>(null);
   const artWait = useRef<{ norm: string; since: number } | null>(null);
   const printRefs = useRef(new Map<string, PrintRef<CardRecord>[]>());
-  const settings = useRef({ foil, condition, active });
-  settings.current = { foil, condition, active };
+  const settings = useRef({ foil, condition, active, pattern });
+  settings.current = { foil, condition, active, pattern };
   halted.current = paused || !!review || !!fixing || binder || history;
 
   useFocusEffect(
@@ -178,7 +188,7 @@ export default function Scan() {
   }, [printReq]);
 
   // Runs on the JS thread for recognized frames; frames that arrive while busy or halted are dropped.
-  const onText = useCallback(async (text: OcrText) => {
+  const onText = useCallback(async (text: OcrText, frameW = 0, frameH = 0, orientation = "") => {
     if (busy.current || halted.current) return;
     if (gate.current.isQuiet()) {
       // Cooldown after an add: only note whether a card is still in view
@@ -188,7 +198,9 @@ export default function Scan() {
     busy.current = true;
     if (showRawRef.current) setRaw(text.resultText.slice(0, 400));
     try {
-      const result = text.blocks.length ? await matchText(text, settings.current.active) : null;
+      const result = text.blocks.length
+        ? await matchText(text, settings.current.active, { pattern: settings.current.pattern || undefined }, (lines) => insideGuide(lines, frameW, frameH, orientation, guideRect.current))
+        : null;
       if (halted.current) return;
       if (!result) {
         gate.current.push(null, false);
@@ -200,7 +212,8 @@ export default function Scan() {
       const top = best[0].card;
       const read = describeRead(features);
 
-      if (!confident && nameConfident && needsPrint(top.game, top.name)) {
+      // Runes share their text across printings: the art decides, whether or not the number was read
+      if ((confident || nameConfident) && needsPrint(top.game, top.name)) {
         unsure.current = null;
         const pick = await checkArt(top);
         if (halted.current) return;
@@ -217,13 +230,14 @@ export default function Scan() {
         }
         const now = Date.now();
         if (!artWait.current || artWait.current.norm !== top.norm) artWait.current = { norm: top.norm, since: now };
-        if (now - artWait.current.since < ART_WAIT_MS) {
+        // When the number was read too, give the art only a moment, then trust the number
+        if (now - artWait.current.since < (confident ? ART_WAIT_READ_MS : ART_WAIT_MS)) {
           setStatus({ text: `${top.name} (checking art…)`, read });
           gate.current.push(`w:${top.norm}`, false);
           return;
         }
         // Art unclear: add the closest-looking print, marked to check
-        if (pick?.best) {
+        if (pick?.best && !confident) {
           const card = pick.best;
           setStatus({ text: `${card.name} (checking printing…)`, read });
           if (gate.current.push(`n:${top.norm}`, true, now, 2, top.norm)) {
@@ -232,6 +246,7 @@ export default function Scan() {
           }
           return;
         }
+        artWait.current = null;
       }
 
       if (confident || nameConfident) {
@@ -274,7 +289,7 @@ export default function Scan() {
     onFrame: (frame) => {
       "worklet";
       const result = scanText(frame);
-      scheduleOnRN(onText, result);
+      scheduleOnRN(onText, result, frame.width, frame.height, frame.orientation as string);
       const req = printReq.getDirty();
       if (req !== "" && frame.hasPixelBuffer) {
         printReq.setBlocking("");
@@ -349,7 +364,7 @@ export default function Scan() {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       const text = await PhotoRecognizer({ uri: file.filePath });
       const cells = splitPockets(rawLines(text), grid);
-      const results = await Promise.all(cells.map((c) => (c.length ? matchLines(c, settings.current.active) : Promise.resolve(null))));
+      const results = await Promise.all(cells.map((c) => (c.length ? matchLines(c, settings.current.active, { pattern: settings.current.pattern || undefined }) : Promise.resolve(null))));
       const ps: Pocket[] = results.map((r) => {
         if (!r) return { options: [], chosen: -1, confident: false };
         const options = dedupe(r.best.map((b) => b.card)).slice(0, 8);
@@ -448,6 +463,10 @@ export default function Scan() {
             <Chip key={g} on={active.includes(g)} label={GAME_LABELS[g]}
               onPress={() => setActive((a) => (a.includes(g) ? (a.length > 1 ? a.filter((x) => x !== g) : a) : [...a, g]))} />
           ))}
+          {active.some((g) => g === "pokemon") && (
+            <Chip on={!!pattern} label={PATTERNS.find((p) => p.key === pattern)!.label}
+              onPress={() => setPattern(PATTERNS[(PATTERNS.findIndex((p) => p.key === pattern) + 1) % PATTERNS.length].key)} />
+          )}
           <Chip on={foil} label={foil ? "Foil" : "Non-foil"} onPress={() => setFoil(!foil)} />
           <Chip on label={condition} onPress={() => setCondition(CONDITIONS[(CONDITIONS.indexOf(condition) + 1) % CONDITIONS.length])} />
         </ScrollView>

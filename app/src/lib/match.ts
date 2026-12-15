@@ -14,6 +14,8 @@ export interface Features {
   names: string[]; // normalized name candidates, best first
   numbers: { key: string; total?: string }[]; // collector numbers found
   setCodes: string[]; // uppercase tokens that may be set codes, e.g. FDN, OGN
+  /** Names tried with a short last word cut off (a misread "ex"); they score a little lower than a full read */
+  cuts?: string[];
 }
 
 export interface CandidateCard {
@@ -64,6 +66,7 @@ export function extractFeatures(lines: OcrLine[]): Features {
   const names: { n: string; w: number }[] = [];
   const numbers: Features["numbers"] = [];
   const setCodes: string[] = [];
+  const cuts = new Set<string>();
 
   for (const line of lines) {
     const text = line.text.trim();
@@ -86,13 +89,21 @@ export function extractFeatures(lines: OcrLine[]): Features {
 
     // Name candidates: mostly letters, not too long, toward the top of the card
     if (/^illus/i.test(text)) continue; // artist credit
-    const n = normalize(text.replace(/\b\d+\s*HP\b/i, ""));
+    // Hit points print beside Pokémon names, before or after the number ("HP220", "220 HP")
+    const n = normalize(text.replace(/\bHP\s*\d+\b|\b\d+\s*HP\b/gi, "")).replace(/( \d+)+$/, "");
     const letters = n.replace(/[^a-z]/g, "").length;
     if (letters >= 3 && n.length <= 40 && letters / Math.max(1, n.replace(/ /g, "").length) > 0.8 && !NOISE.has(n)) {
       // Weight: bigger text is the strongest sign of a name; nearer the top helps a little
       // (Riftbound names sit mid-card, Magic and Pokémon names at the top)
       const w = (line.h ?? 0.03) * 20 + (1 - line.y) * 0.5;
       names.push({ n, w });
+      // The stylised "ex" / "V" after a Pokémon name often reads as junk ("moltres cx", "moltres @"):
+      // also try the name without a short last word
+      const cut = n.replace(/ [a-z0-9]{1,2}$/, "");
+      if (cut !== n && cut.replace(/[^a-z]/g, "").length >= 3) {
+        names.push({ n: cut, w: w - 0.001 });
+        cuts.add(cut);
+      }
     }
   }
 
@@ -101,6 +112,7 @@ export function extractFeatures(lines: OcrLine[]): Features {
     names: [...new Set(names.map((x) => x.n))].slice(0, 8),
     numbers: dedupe(numbers, (x) => `${x.key}/${x.total ?? ""}`),
     setCodes: [...new Set(setCodes)],
+    cuts: [...cuts],
   };
 }
 
@@ -114,13 +126,20 @@ function dedupe<T>(xs: T[], key: (x: T) => string): T[] {
  * Name carries most of the weight; collector number and set code pick the
  * exact printing among cards with the same name.
  */
-export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]): Scored<C>[] {
+export interface ScoreOptions {
+  /** Pokémon ball-pattern printing the person said they are scanning ("master ball", "poke ball") */
+  pattern?: string;
+}
+
+const PATTERN = /\b(poke ball|master ball|energy|love ball|friend ball|quick ball|dusk ball)( symbol)? pattern\b/;
+
+export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[], opts: ScoreOptions = {}): Scored<C>[] {
   const out: Scored<C>[] = [];
   const names = cards.map((card) => {
     let name = 0;
     let read = "";
     for (const n of f.names) {
-      const sc = nameScore(n, card.norm);
+      const sc = nameScore(n, card.norm) - (f.cuts?.includes(n) ? 0.05 : 0);
       if (sc > name) [name, read] = [sc, n];
     }
     return { name, read };
@@ -144,6 +163,10 @@ export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]
     // Alternate-art printings (numbers like 001a, R01c, 227*) lose ties to the regular card
     const variant = /\d[a-z*★]+$/i.test(card.number.split("/")[0].trim()) ? 0.01 : 0;
     let score = name * 0.62 + num * 0.3 + set * 0.08 - variant;
+    // Ball-pattern printings print the same name and number as the plain card; the camera can't
+    // tell them apart, so the pattern chosen on the scanner decides.
+    const pat = card.norm.match(PATTERN)?.[1];
+    if (opts.pattern) score += pat === opts.pattern ? 0.07 : pat ? -0.07 : 0;
     // Set code and collector number together name one printing, whatever the name reads as.
     // This is how cards in other languages are found: the name is foreign, the code and number are not.
     // Only when no candidate's name matches what was read: a clearly read name outranks a
