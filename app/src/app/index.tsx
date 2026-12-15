@@ -45,6 +45,10 @@ export default function Scan() {
   const [review, setReview] = useState<Review | null>(null);
   const [pending, setPending] = useState<PendingScan[]>([]);
   const [fixing, setFixing] = useState<PendingScan | null>(null);
+  const [showRaw, setShowRaw] = useState(false);
+  const [raw, setRaw] = useState("");
+  const showRawRef = useRef(false);
+  showRawRef.current = showRaw;
 
   const gate = useRef(new LiveScanGate());
   const busy = useRef(false);
@@ -99,7 +103,13 @@ export default function Scan() {
   // Runs on the JS thread for recognized frames; frames that arrive while busy or halted are dropped.
   const onText = useCallback(async (text: OcrText) => {
     if (busy.current || halted.current) return;
+    if (gate.current.isQuiet()) {
+      // Cooldown after an add: only note whether a card is still in view
+      gate.current.push(text.blocks.length ? "in-view" : null, false);
+      return;
+    }
     busy.current = true;
+    if (showRawRef.current) setRaw(text.resultText.slice(0, 400));
     try {
       const result = text.blocks.length ? await matchText(text, settings.current.active) : null;
       if (halted.current) return;
@@ -118,7 +128,7 @@ export default function Scan() {
         const key = confident ? `p:${top.pid}` : `n:${top.norm}`;
         setStatus({ text: `${top.name}${confident ? "" : " (checking printing…)"}`, read });
         // Name and number both matched: one read is enough. Name only: wait for a second read.
-        if (gate.current.push(key, true, Date.now(), confident ? 1 : 2)) {
+        if (gate.current.push(key, true, Date.now(), confident ? 1 : 2, top.norm)) {
           // Name-only matches are added as the newest printing, marked to check
           await add(top, best.map((b) => b.card), confident);
         }
@@ -169,10 +179,8 @@ export default function Scan() {
     const options = review.options;
     setReview(null);
     await add(card, options, true);
-    // Don't add it a second time while the same card is still in the frame
-    gate.current.reset();
-    gate.current.push(`p:${card.pid}`, true);
-    gate.current.push(`p:${card.pid}`, true);
+    // Cooldown and duplicate hold apply to hand-picked cards too
+    gate.current.markAdded(card.norm);
   };
 
   const saveAll = async () => {
@@ -249,6 +257,7 @@ export default function Scan() {
           <Chip on label={condition} onPress={() => setCondition(CONDITIONS[(CONDITIONS.indexOf(condition) + 1) % CONDITIONS.length])} />
           <Chip on={torch} label="Light" onPress={() => setTorch(!torch)} />
           <Chip on={paused} label={paused ? "Paused" : "Pause"} onPress={() => setPaused(!paused)} />
+          <Chip on={showRaw} label="Text" onPress={() => setShowRaw(!showRaw)} />
         </View>
 
         {/* Card guide and live status */}
@@ -260,6 +269,9 @@ export default function Scan() {
             </Text>
             {!!status?.read && live && <Text style={s.readText} numberOfLines={1}>{status.read}</Text>}
           </View>
+          {showRaw && !!raw && (
+            <Text style={s.rawText} numberOfLines={10}>{raw}</Text>
+          )}
         </View>
 
         {/* Scanned list */}
@@ -383,6 +395,7 @@ const s = StyleSheet.create({
   statusBox: { marginTop: 8, backgroundColor: "rgba(0,0,0,0.7)", paddingHorizontal: 12, paddingVertical: 5, borderRadius: 8, alignItems: "center", maxWidth: "90%" },
   statusText: { color: "white", fontWeight: "600" },
   readText: { color: C.dim, fontSize: 11 },
+  rawText: { color: "#e0e0e0", fontSize: 10, marginTop: 6, backgroundColor: "rgba(0,0,0,0.75)", padding: 6, borderRadius: 6, maxWidth: "90%" },
   list: { height: "30%", backgroundColor: "rgba(20,22,28,0.95)" },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   rowImg: { width: 32, aspectRatio: 63 / 88, borderRadius: 3, backgroundColor: C.line },

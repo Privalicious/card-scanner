@@ -76,15 +76,16 @@ export function extractFeatures(lines: OcrLine[]): Features {
     const n = normalize(text.replace(/\b\d+\s*HP\b/i, ""));
     const letters = n.replace(/[^a-z]/g, "").length;
     if (letters >= 3 && n.length <= 40 && letters / Math.max(1, n.replace(/ /g, "").length) > 0.8 && !NOISE.has(n)) {
-      // Weight: nearer the top and bigger text is better
-      const w = (1 - line.y) * 2 + (line.h ?? 0.03) * 10;
+      // Weight: bigger text is the strongest sign of a name; nearer the top helps a little
+      // (Riftbound names sit mid-card, Magic and Pokémon names at the top)
+      const w = (line.h ?? 0.03) * 20 + (1 - line.y) * 0.5;
       names.push({ n, w });
     }
   }
 
   names.sort((a, b) => b.w - a.w);
   return {
-    names: [...new Set(names.map((x) => x.n))].slice(0, 5),
+    names: [...new Set(names.map((x) => x.n))].slice(0, 8),
     numbers: dedupe(numbers, (x) => `${x.key}/${x.total ?? ""}`),
     setCodes: [...new Set(setCodes)],
   };
@@ -121,7 +122,9 @@ export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]
 
     const set = f.setCodes.some((s) => s.toUpperCase() === card.setAbbr.toUpperCase()) ? 1 : 0;
 
-    const score = name * 0.62 + num * 0.3 + set * 0.08;
+    // Alternate-art printings (numbers like 001a, R01c, 227*) lose ties to the regular card
+    const variant = /\d[a-z*★]+$/i.test(card.number.split("/")[0].trim()) ? 0.01 : 0;
+    const score = name * 0.62 + num * 0.3 + set * 0.08 - variant;
     out.push({ card, score, name, read });
   }
   return out.sort((a, b) => b.score - a.score || (b.card.released ?? "").localeCompare(a.card.released ?? ""));
