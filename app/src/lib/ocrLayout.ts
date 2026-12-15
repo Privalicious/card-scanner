@@ -46,7 +46,7 @@ export interface ViewGuide { x: number; y: number; width: number; height: number
  * around the card (a keyboard, a box, another card) doesn't confuse the reading.
  * Falls back to every line when the frame looks turned or too little is left inside.
  */
-export function insideGuide(lines: RawLine[], frameW: number, frameH: number, orientation: string, guide: ViewGuide | null, slack = 1.25): RawLine[] {
+export function insideGuide(lines: RawLine[], frameW: number, frameH: number, orientation: string, guide: ViewGuide | null, slack = 1.08): RawLine[] {
   if (!guide || !lines.length || !frameW || !frameH) return lines;
   // Text boxes taller than wide: the coordinates aren't upright, so the mapping below wouldn't hold
   const tall = lines.filter((l) => l.height > l.width * 1.2).length;
