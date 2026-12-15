@@ -198,3 +198,33 @@ describe("cards in other languages", () => {
     expect(f.setCodes).toEqual([]);
   });
 });
+
+describe("a stray number in rules text", () => {
+  it("keeps the card whose name was read over another card of the set with that number", () => {
+    // Rampaging Spiketail (LCI 116): "Swampcycling 2" sits low on the card; LCI #2 is a minigame insert
+    const f = extractFeatures([
+      { text: "Rampaging Spiketail", y: 0.03, h: 0.04 },
+      { text: "Creature — Dinosaur", y: 0.55 },
+      { text: "When Rampaging Spiketail enters the", y: 0.62 },
+      { text: "Swampcycling 2 (2, Discard this card:", y: 0.8 },
+      { text: "C 0116", y: 0.95 },
+      { text: "LCI • EN John Tedrick", y: 0.98 },
+    ]);
+    expect(f.numbers.map((n) => n.key)).not.toContain("2");
+    const scored = scoreCandidates(f, [
+      card(30, "Rampaging Spiketail", "0116", "LCI", "mtg"),
+      card(31, "Magic Minigame Booster Blitz", "2", "LCI", "mtg"),
+    ]);
+    expect(scored[0].card.pid).toBe(30);
+    expect(isConfident(scored)).toBe(true);
+  });
+
+  it("still prefers the named card when the stray number gets through", () => {
+    const f = { names: ["rampaging spiketail"], numbers: [{ key: "2" }], setCodes: ["LCI"] };
+    const scored = scoreCandidates(f, [
+      card(30, "Rampaging Spiketail", "0116", "LCI", "mtg"),
+      card(31, "Magic Minigame Booster Blitz", "2", "LCI", "mtg"),
+    ]);
+    expect(scored[0].card.pid).toBe(30);
+  });
+});

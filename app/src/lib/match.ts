@@ -73,8 +73,11 @@ export function extractFeatures(lines: OcrLine[]): Features {
     for (const m of text.matchAll(NUM_FRACTION)) {
       numbers.push({ key: numberKey(m[1]), total: numberKey(m[2]) });
     }
-    // Bottom-of-card tokens: bare numbers (modern Magic "0249") and set codes
-    if (line.y > 0.6) {
+    // Bottom-of-card tokens: bare numbers (modern Magic "0249") and set codes.
+    // Rules text sits low on the card too ("Swampcycling 2", "Draw 2 cards"), so lines that
+    // read like sentences are skipped: the collector line is codes and numbers, not words.
+    const words = (text.match(/\b[a-z]{3,}\b/g) ?? []).length;
+    if (line.y > 0.6 && words < 2) {
       for (const tok of text.split(/[\s•·.|]+/)) {
         if (BARE_NUMBER.test(tok) && !text.includes("/")) numbers.push({ key: numberKey(tok) });
         else if (isSetCode(tok)) setCodes.push(tok.toUpperCase());
@@ -113,13 +116,19 @@ function dedupe<T>(xs: T[], key: (x: T) => string): T[] {
  */
 export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]): Scored<C>[] {
   const out: Scored<C>[] = [];
-  for (const card of cards) {
+  const names = cards.map((card) => {
     let name = 0;
     let read = "";
     for (const n of f.names) {
       const sc = nameScore(n, card.norm);
       if (sc > name) [name, read] = [sc, n];
     }
+    return { name, read };
+  });
+  // Did the name read off the card match any candidate well? (If not, it may be in another language.)
+  const nameFound = names.some((x) => x.name >= 0.8);
+  cards.forEach((card, i) => {
+    const { name, read } = names[i];
 
     let num = 0;
     for (const x of f.numbers) {
@@ -137,9 +146,11 @@ export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]
     let score = name * 0.62 + num * 0.3 + set * 0.08 - variant;
     // Set code and collector number together name one printing, whatever the name reads as.
     // This is how cards in other languages are found: the name is foreign, the code and number are not.
-    if (set && num) score = Math.max(score, 0.8 + name * 0.1 + (num - 0.8) * 0.25 - variant);
+    // Only when no candidate's name matches what was read: a clearly read name outranks a
+    // stray number such as "Swampcycling 2" (the set code alone matches every card of that set).
+    if (set && num && !nameFound) score = Math.max(score, 0.8 + name * 0.1 + (num - 0.8) * 0.25 - variant);
     out.push({ card, score, name, read });
-  }
+  });
   return out.sort((a, b) => b.score - a.score || (b.card.released ?? "").localeCompare(a.card.released ?? ""));
 }
 
