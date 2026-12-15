@@ -87,3 +87,16 @@ jobs:
               --notes "Download card-scanner.apk on your Android phone and open it to install."
           gh release edit app-latest --notes "Build ${{ github.run_number }} from ${GITHUB_SHA::7}. Download card-scanner.apk on your Android phone and open it to install."
           gh release upload app-latest /tmp/card-scanner.apk --clobber
+
+      # Pull request builds go to a separate pre-release so they can be
+      # installed from a phone without opening the Actions page.
+      - name: Publish preview APK
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view app-preview >/dev/null 2>&1 || \
+            gh release create app-preview --prerelease --latest=false --target "${{ github.head_ref }}" \
+              --title "Card Scanner preview" --notes "Test build from an open pull request."
+          gh release edit app-preview --notes "Test build ${{ github.run_number }} from PR #${{ github.event.pull_request.number }} (${GITHUB_SHA::7}). Download card-scanner.apk on your Android phone and open it to install."
+          gh release upload app-preview /tmp/card-scanner.apk --clobber
