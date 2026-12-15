@@ -274,3 +274,16 @@ const s = StyleSheet.create({
   tileSub: { color: C.dim, fontSize: 10 },
   tilePrice: { color: C.good, fontSize: 12, fontWeight: "600" },
 });
+
+/** If the scanner fails to start, keep the rest of the app usable and show why. */
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Promise<void> }) {
+  return (
+    <SafeAreaView style={[s.fill, s.center]}>
+      <Text style={s.text}>The scanner hit a problem and stopped.</Text>
+      <Text style={[s.dim, { textAlign: "center" }]} selectable numberOfLines={6}>{error.message}</Text>
+      <Pressable style={s.btn} onPress={retry}>
+        <Text style={s.btnText}>Try again</Text>
+      </Pressable>
+    </SafeAreaView>
+  );
+}
