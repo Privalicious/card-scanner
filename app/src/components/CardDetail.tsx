@@ -12,6 +12,8 @@ import { GAME_LABELS } from "../lib/sync";
 import { C, display, L, label, themed } from "../lib/theme";
 import { BinderPicker } from "./BinderPicker";
 import { CardImage } from "./CardImage";
+import { FoilTilt } from "./FoilTilt";
+import { PriceChart } from "./PriceChart";
 
 /**
  * Full-screen card pages: swipe left and right through the list you opened
@@ -110,7 +112,9 @@ const CardPage = memo(function CardPage({ card, width, height, known }: { card: 
     // Each page scrolls on its own, so it needs the pager's height
     <ScrollView style={{ width, height: height || undefined }} contentContainerStyle={s.content} nestedScrollEnabled>
       <View style={{ alignItems: "center" }}>
-        <CardImage card={card} width={imgW} size="large" style={{ borderRadius: 12 }} />
+        <FoilTilt width={imgW} height={Math.round((imgW * 88) / 63)} foil={!/normal/i.test(finish)}>
+          <CardImage card={card} width={imgW} size="large" style={{ borderRadius: 12 }} />
+        </FoilTilt>
       </View>
       <Text style={s.name}>{card.name}</Text>
       <Text style={s.dim}>
@@ -126,6 +130,12 @@ const CardPage = memo(function CardPage({ card, width, height, known }: { card: 
         </Pressable>
       ))}
       {!prices && <Text style={s.dim}>No price listed on TCGplayer.</Text>}
+      {prices && (
+        <View style={s.chartBox}>
+          <Text style={s.label}>{finish} · market price, weekly</Text>
+          <PriceChart card={card} finish={finish} width={width - 32 - 24} />
+        </View>
+      )}
 
       <View style={s.row}>
         {CONDITIONS.map((c) => (
@@ -213,5 +223,6 @@ const s = themed(() => StyleSheet.create({
   btn: { backgroundColor: C.accent, paddingHorizontal: 14, paddingVertical: 10, borderRadius: L.pill },
   btnText: { color: C.onAccent, fontWeight: "600" },
   legal: { borderWidth: 1, borderRadius: Math.min(L.pill, 18), paddingHorizontal: 10, paddingVertical: 5, minWidth: 92 },
+  chartBox: { backgroundColor: C.card, borderRadius: Math.min(L.radius, 16), padding: 12, gap: 6 },
   textBox: { backgroundColor: C.card, borderRadius: Math.min(L.radius, 16), padding: 12, gap: 8 },
 }));

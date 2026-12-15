@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: data
@@ -32,6 +32,10 @@ jobs:
       - run: npm test
       - name: Build catalog and prices
         run: node src/build.ts --out out
+      - name: Weekly price history for the card page chart
+        # First run backfills 26 weeks from tcgcsv's archives (needs 7z, preinstalled on ubuntu runners)
+        continue-on-error: true
+        run: node src/history.ts --out out --weeks 26
       - name: Publish latest data
         env:
           GH_TOKEN: ${{ github.token }}
