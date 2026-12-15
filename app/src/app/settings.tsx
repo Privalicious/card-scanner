@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { DEFAULT_FEEDBACK, loadFeedback, saveFeedback, scanFeedback, type FeedbackPrefs } from "../lib/feedback";
 import { storedCounts } from "../lib/db";
 import { DEFAULT_SELL_THRESHOLD, loadSellThreshold, saveSellThreshold, SELL_THRESHOLDS } from "../lib/sell";
 import type { GameKey } from "../lib/match";
 import { ALL_GAMES, enabledGames, GAME_LABELS, lastSync, setEnabledGames, sync } from "../lib/sync";
 import { LinearGradient } from "expo-linear-gradient";
+import * as DocumentPicker from "expo-document-picker";
+import { File, Paths } from "expo-file-system";
+import * as Sharing from "expo-sharing";
+import { makeBackup, readBackup, restoreBackup } from "../lib/backup";
 import { useLook } from "../lib/lookContext";
 import { C, display, L, label, LOOKS, THEME_ORDER, themed, type ThemeName } from "../lib/theme";
 
@@ -46,6 +50,49 @@ export default function Settings() {
     } finally {
       setBusy(false);
       refreshInfo();
+    }
+  };
+
+  const { setLook } = useLook();
+  const [backupMsg, setBackupMsg] = useState("");
+  const backUp = async () => {
+    try {
+      const b = await makeBackup();
+      const file = new File(Paths.cache, `card-scanner-backup-${b.made.slice(0, 10)}.json`);
+      if (file.exists) file.delete();
+      file.create();
+      file.write(JSON.stringify(b));
+      await Sharing.shareAsync(file.uri, { mimeType: "application/json", dialogTitle: "Save backup" });
+      setBackupMsg(`Backup made: ${readBackup(b).summary}.`);
+    } catch (e) {
+      setBackupMsg(`Backup failed: ${(e as Error).message}`);
+    }
+  };
+  const restore = async () => {
+    try {
+      const pick = await DocumentPicker.getDocumentAsync({ type: ["application/json", "text/plain", "application/octet-stream"], copyToCacheDirectory: true });
+      if (pick.canceled || !pick.assets?.[0]) return;
+      const { backup, summary } = readBackup(JSON.parse(await new File(pick.assets[0].uri).text()));
+      Alert.alert("Replace your collection?", `This backup has ${summary}. Your current collection, binders and want list will be replaced.`, [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Restore",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await restoreBackup(backup);
+              setGames(await enabledGames());
+              setBackupMsg(`Restored ${summary}.`);
+              const look = backup.meta.theme as ThemeName | undefined;
+              if (look && THEME_ORDER.includes(look)) setLook(look);
+            } catch (e) {
+              setBackupMsg(`Restore failed: ${(e as Error).message}`);
+            }
+          },
+        },
+      ]);
+    } catch (e) {
+      setBackupMsg((e as Error).message);
     }
   };
 
@@ -105,6 +152,21 @@ export default function Settings() {
           </Pressable>
         ))}
       </View>
+
+      <Text style={[s.h, { marginTop: 20 }]}>Backup</Text>
+      <Text style={s.dim}>
+        Saves your collection, binders, want list, what you paid, scan history and settings to one file. Pick Google
+        Drive in the share sheet to keep it off your phone.
+      </Text>
+      <View style={s.row}>
+        <Pressable onPress={backUp} style={[s.chip, s.chipOn]} accessibilityLabel="Back up">
+          <Text style={s.chipText}>Back up</Text>
+        </Pressable>
+        <Pressable onPress={restore} style={s.chip} accessibilityLabel="Restore from a backup">
+          <Text style={s.chipText}>Restore…</Text>
+        </Pressable>
+      </View>
+      {!!backupMsg && <Text style={[s.dim, { marginTop: 6 }]}>{backupMsg}</Text>}
 
       <Text style={[s.dim, { marginTop: 24 }]}>
         Japanese Pokémon cards are listed by TCGplayer under their English names. Cards in other languages are found by
