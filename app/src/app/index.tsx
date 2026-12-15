@@ -18,7 +18,7 @@ import { askFeedback, feedbackPrefs, loadFeedback, scanFeedback } from "../lib/f
 import { addToCollection, getMeta, listBinders, setMeta, getPrices, logScans, printsInFamily, recordOwnedPrices, removeFromCollection, type CardRecord, type PriceData } from "../lib/db";
 import { LiveScanGate } from "../lib/liveGate";
 import type { Features, GameKey } from "../lib/match";
-import { cameraFingerprints, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
+import { artMargin, cameraFingerprints, MIN_MARGIN, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
 import { matchLines, matchText, rawLines } from "../lib/scanner";
 import { insideGuide } from "../lib/ocrLayout";
 import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
@@ -96,6 +96,7 @@ export default function Scan() {
   const guideRef = useRef<ComponentRef<typeof View>>(null);
   const thumbs = useRef<{ data: number[]; at: number } | null>(null);
   const artWait = useRef<{ norm: string; since: number } | null>(null);
+  const lastArt = useRef<number | null>(null);
   const printRefs = useRef(new Map<string, PrintRef<CardRecord>[]>());
   const settings = useRef({ foil, condition, active, pattern });
   settings.current = { foil, condition, active, pattern };
@@ -217,7 +218,11 @@ export default function Scan() {
         unsure.current = null;
         const pick = await checkArt(top);
         if (halted.current) return;
-        if (pick?.best && pick.confident) {
+        // A narrower lead counts when the same print comes out on top twice in a row
+        // (dark or busy art, such as the purple runes, rarely clears the full margin in one frame)
+        const steady = !!pick?.best && pick.best.pid === lastArt.current && artMargin(pick) >= MIN_MARGIN / 2;
+        lastArt.current = pick?.best?.pid ?? null;
+        if (pick?.best && (pick.confident || steady)) {
           artWait.current = null;
           // Same art reprinted in several sets: take the newest, and only call it exact if there's one
           const card = [...pick.sameArt].sort((a, b) => (b.released ?? "").localeCompare(a.released ?? ""))[0];

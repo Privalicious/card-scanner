@@ -134,6 +134,9 @@ shot("first-open")
 # Download Riftbound and Pokémon card data
 tab("Settings")
 time.sleep(2)
+# Diagnostics: is the phone busy, and what has the app logged so far?
+print(adb("shell", "top", "-b", "-n", "1", "-m", "8", timeout=30), flush=True)
+print(adb("logcat", "-d", "-t", "200", "ReactNativeJS:V", "AndroidRuntime:E", "*:S", timeout=30), flush=True)
 swipe_up()  # the look picker sits above the games
 tap(r"^Riftbound$")
 tap(r"^Pok")

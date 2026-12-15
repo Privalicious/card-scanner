@@ -210,6 +210,12 @@ export function pickPrint<T>(camera: Float32Array[], refs: PrintRef<T>[]): Print
   return { best: ranked[0].item, sameArt, confident, ranked };
 }
 
+/** How much closer the best print is than the nearest print with different art (Infinity if none). */
+export function artMargin<T>(pick: PrintPick<T>): number {
+  const rival = pick.ranked.find((m) => !pick.sameArt.includes(m.item));
+  return rival && pick.ranked.length ? rival.distance - pick.ranked[0].distance : Infinity;
+}
+
 /** Cards whose printings share their text, so only the art tells them apart. */
 export function needsPrint(game: string, name: string): boolean {
   return game === "riftbound" && /\brune\b/i.test(name) && !/runeblade/i.test(name);
