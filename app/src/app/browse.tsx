@@ -118,7 +118,7 @@ export default function Browse() {
         autoCorrect={false}
       />
 
-      {searching || set ? (
+      {(searching || set) && (
         <>
           {!searching && set && (
             <Pressable onPress={() => setSet(null)} style={s.crumb}>
@@ -157,8 +157,9 @@ export default function Browse() {
             }}
           />
         </>
-      ) : (
-        <>
+      )}
+      {/* The set list stays mounted while you're in a set, so it keeps your scroll position */}
+      <View style={{ flex: 1, display: searching || set ? "none" : "flex" }}>
           <TextInput
             placeholder="Filter sets"
             placeholderTextColor={C.dim}
@@ -179,8 +180,7 @@ export default function Browse() {
               </Pressable>
             )}
           />
-        </>
-      )}
+      </View>
 
       {open && <CardDetail card={open} prices={prices.get(open.pid)} onClose={() => setOpen(null)} />}
     </View>

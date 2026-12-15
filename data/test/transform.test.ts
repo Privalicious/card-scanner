@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isSingle, releaseDatesOf, toCardRow, toPriceEntries } from "../src/build.ts";
+import { isSingle, releaseDatesOf, riftImageFor, toCardRow, toPriceEntries } from "../src/build.ts";
 
 const card = {
   productId: 652771,
@@ -48,4 +48,14 @@ test("sets without a real release date borrow the previous set's date", () => {
   assert.equal(m.get(12), "2004-05-01");
   assert.equal(m.get(20), "2010-02-01");
   assert.equal(m.get(5), "2004-05-01");
+});
+
+test("riftbound pictures fall back to the card with the longest matching name", () => {
+  const images = {
+    byId: new Map([[1, "https://x/own.png"]]),
+    byName: new Map([["jinx loose cannon", "https://x/jinx.png"], ["jinx", "https://x/other.png"]]),
+  };
+  assert.equal(riftImageFor(1, "Anything", images), "https://x/own.png");
+  assert.equal(riftImageFor(2, "Jinx Loose Cannon Metal Prize Wall", images), "https://x/jinx.png");
+  assert.equal(riftImageFor(3, "Sprite Buff", images), null);
 });

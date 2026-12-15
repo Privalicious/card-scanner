@@ -1,24 +1,23 @@
 import { useEffect, useState } from "react";
 import { Image, type ImageStyle, type StyleProp } from "react-native";
-import { imageUrl, tcgImageUrl } from "../lib/cards";
+import { IMAGE_HEADERS, imageUrls } from "../lib/cards";
 
-/** A card picture with an explicit size, falling back to TCGplayer's image if the first source fails. */
+/** A card picture with an explicit size; tries each picture source in turn until one loads. */
 export function CardImage({ card, width, size = "small", style }: {
   card: { pid: number; scry?: string | null };
   width: number;
   size?: "small" | "large";
   style?: StyleProp<ImageStyle>;
 }) {
-  const [uri, setUri] = useState(imageUrl(card, size));
-  useEffect(() => setUri(imageUrl(card, size)), [card.pid, card.scry, size]);
+  const urls = imageUrls(card, size);
+  const [i, setI] = useState(0);
+  useEffect(() => setI(0), [card.pid, card.scry, size]);
+  const uri = urls[Math.min(i, urls.length - 1)];
   return (
     <Image
-      source={{ uri }}
+      source={{ uri, headers: IMAGE_HEADERS }}
       style={[{ width, height: Math.round((width * 88) / 63), borderRadius: 4, backgroundColor: "#2c303a" }, style]}
-      onError={() => {
-        const fallback = tcgImageUrl(card.pid, size);
-        if (uri !== fallback) setUri(fallback);
-      }}
+      onError={() => setI((n) => (n + 1 < urls.length ? n + 1 : n))}
     />
   );
 }

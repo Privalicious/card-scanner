@@ -51,7 +51,11 @@ interface TcgPrice {
 
 /** [groupId, abbreviation, name, releasedOn (YYYY-MM-DD)] */
 export type SetRow = [number, string, string, string];
-/** [productId, name, groupId, number, rarity, scryfallId|null] */
+/**
+ * [productId, name, groupId, number, rarity, image]
+ * image: a Scryfall id for Magic, a full picture URL for Riftbound (Riot's
+ * own art, used where TCGplayer has no picture), or null.
+ */
 export type CardRow = [number, string, number, string, string, string | null];
 /** subType -> [low, market] in USD; null where TCGplayer has none */
 export type PriceEntry = Record<string, [number | null, number | null]>;
@@ -171,6 +175,56 @@ async function loadScryfallMap(): Promise<Map<number, string>> {
   return map;
 }
 
+// ---- riftbound pictures ----
+
+export interface RiftImages { byId: Map<number, string>; byName: Map<string, string> }
+
+/** Riot's card pictures from Riftcodex (an unofficial Riftbound card API), by TCGplayer id and by name. */
+async function loadRiftboundImages(): Promise<RiftImages> {
+  const map = new Map<number, string>();
+  const byName = new Map<string, string>();
+  try {
+    let pages = 1;
+    for (let page = 1; page <= pages; page++) {
+      const j = await getJson<{ pages: number; items: {
+        tcgplayer_id?: string | null;
+        media?: { image_url?: string };
+        metadata?: { clean_name?: string; alternate_art?: boolean; signature?: boolean };
+      }[] }>(
+        `https://api.riftcodex.com/cards?size=100&page=${page}`,
+      );
+      pages = j.pages;
+      for (const c of j.items) {
+        const url = c.media?.image_url;
+        if (!url) continue;
+        if (c.tcgplayer_id) map.set(Number(c.tcgplayer_id), url);
+        const key = c.metadata?.clean_name?.toLowerCase();
+        // By name, the plain printing wins over alternate art
+        if (key && (!byName.has(key) || !(c.metadata?.alternate_art || c.metadata?.signature))) byName.set(key, url);
+      }
+    }
+  } catch (e) {
+    log(`riftcodex: skipped (${(e as Error).message})`); // pictures are a nice-to-have
+  }
+  log(`riftcodex: ${map.size} pictures by id, ${byName.size} by name`);
+  return { byId: map, byName };
+}
+
+/**
+ * A picture for a TCGplayer product: its own, else the card with the longest
+ * matching name (promos such as "Jinx Loose Cannon Metal Prize Wall" get Jinx's art).
+ */
+export function riftImageFor(pid: number, name: string, images: RiftImages): string | null {
+  const own = images.byId.get(pid);
+  if (own) return own;
+  const words = name.toLowerCase().split(/\s+/);
+  for (let n = words.length; n >= 2; n--) {
+    const hit = images.byName.get(words.slice(0, n).join(" "));
+    if (hit) return hit;
+  }
+  return null;
+}
+
 // ---- print fingerprints ----
 
 /** Fingerprints of TCGplayer's product images, for telling apart printings with identical text. */
@@ -271,6 +325,10 @@ async function main() {
   const manifest: Record<string, unknown> = { generatedAt, pricesAsOf, source: "tcgcsv.com (TCGplayer)", games: {} };
   for (const game of games) {
     const { sets, cards, prices } = await buildGame(game, { maxGroups, scryfall: game === "mtg" ? scryfall : undefined });
+    if (game === "riftbound") {
+      const images = await loadRiftboundImages();
+      for (const c of cards) c[5] = riftImageFor(c[0], c[1], images);
+    }
     const catalog: Catalog = { game, generatedAt, sets, cards };
     const priceFile: Prices = { game, generatedAt, pricesAsOf, prices };
     const catGz = gzipSync(JSON.stringify(catalog), { level: 9 });

@@ -35,13 +35,28 @@ export function money(n: number | null | undefined): string {
  * default user agent, so the API's image redirect can't be used); everything
  * else, and any Magic card Scryfall lacks, uses TCGplayer's product image.
  */
-export function imageUrl(card: { pid: number; scry?: string | null }, size: "small" | "large" = "small"): string {
-  if (card.scry) {
-    const id = card.scry;
-    return `https://cards.scryfall.io/${size === "small" ? "small" : "normal"}/front/${id[0]}/${id[1]}/${id}.jpg`;
+/**
+ * Picture sources for a card, best first. Magic: Scryfall, then TCGplayer.
+ * Others: TCGplayer, then the backup picture from the daily data (Riot's art for Riftbound).
+ */
+export function imageUrls(card: { pid: number; scry?: string | null }, size: "small" | "large" = "small"): string[] {
+  const tcg = tcgImageUrl(card.pid, size);
+  const id = card.scry;
+  if (!id) return [tcg];
+  if (id.startsWith("https://")) {
+    // Riot's CDN resizes on request; the full PNG is over 1 MB
+    const sep = id.includes("?") ? "&" : "?";
+    return [tcg, `${id}${sep}w=${size === "small" ? 200 : 500}&fm=jpg`];
   }
-  return tcgImageUrl(card.pid, size);
+  return [`https://cards.scryfall.io/${size === "small" ? "small" : "normal"}/front/${id[0]}/${id[1]}/${id}.jpg`, tcg];
 }
+
+export function imageUrl(card: { pid: number; scry?: string | null }, size: "small" | "large" = "small"): string {
+  return imageUrls(card, size)[0];
+}
+
+/** Scryfall refuses the phone's default web client name, so pictures are fetched with this one. */
+export const IMAGE_HEADERS = { "User-Agent": "CardScanner/0.1" };
 
 export function tcgImageUrl(pid: number, size: "small" | "large" = "small"): string {
   return `https://tcgplayer-cdn.tcgplayer.com/product/${pid}_${size === "small" ? "200w" : "400w"}.jpg`;
