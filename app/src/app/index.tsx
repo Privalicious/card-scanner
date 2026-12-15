@@ -99,7 +99,11 @@ export default function Scan() {
         setSaveBinder(sb && (await listBinders()).some((b) => b.name === sb) ? sb : null);
         const g = await enabledGames();
         setGames(g);
-        setActive((a) => (a.length ? a.filter((x) => g.includes(x)) : g));
+        // Scanning starts with Magic only (or the first game you have); tap others to add them
+        setActive((a) => {
+          const kept = a.filter((x) => g.includes(x));
+          return kept.length ? kept : g.includes("mtg") ? ["mtg"] : g.slice(0, 1);
+        });
         const ok = (await Promise.all(g.map((x) => getMeta(`catalog:${x}`)))).some(Boolean);
         setHasData(ok);
         const { checkedAt } = await lastSync();

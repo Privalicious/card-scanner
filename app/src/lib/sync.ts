@@ -32,7 +32,9 @@ async function fetchGz<T>(file: string): Promise<T> {
 
 export async function enabledGames(): Promise<GameKey[]> {
   const v = await getMeta("games");
-  return v ? (JSON.parse(v) as GameKey[]) : [];
+  // Always in the same order (Magic first), whatever order they were switched on in
+  const on = v ? (JSON.parse(v) as GameKey[]) : [];
+  return ALL_GAMES.filter((g) => on.includes(g));
 }
 
 export async function setEnabledGames(games: GameKey[]) {
