@@ -4,6 +4,7 @@ import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FlatList, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { CardImage } from "../components/CardImage";
+import { TradeScale } from "../components/TradeScale";
 import { finishesFor, money, pickFinish } from "../lib/cards";
 import {
   addToCollection, getCard, getDb, getMeta, getPrices, listCollection, recordOwnedPrices, searchByName, setMeta,
@@ -103,17 +104,7 @@ export default function TradeScreen() {
     <View style={s.page}>
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
         <View style={s.summary}>
-          <View style={s.totals}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.dim}>You give</Text>
-              <Text style={s.total}>{money(totals.give)}</Text>
-            </View>
-            <MaterialCommunityIcons name="swap-horizontal-bold" size={26} color={C.dim} />
-            <View style={{ flex: 1, alignItems: "flex-end" }}>
-              <Text style={s.dim}>You get</Text>
-              <Text style={s.total}>{money(totals.get)}</Text>
-            </View>
-          </View>
+          <TradeScale give={totals.give} get={totals.get} />
           {totals.give + totals.get > 0 && (
             <Text style={[s.verdict, { color: even ? C.text : diff > 0 ? C.good : C.warn }]}>
               {even ? "Even trade" : diff > 0
