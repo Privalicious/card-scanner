@@ -10,7 +10,7 @@ import { activeCount, applyFilters, DEFAULT_FILTERS, percent, rarityCounts, SORT
 import type { GameKey } from "../lib/match";
 import { enabledGames, GAME_LABELS } from "../lib/sync";
 import { normalize } from "../lib/text";
-import { C } from "../lib/theme";
+import { C, display, L, label, themed } from "../lib/theme";
 
 /** Look up any card's price without scanning: browse sets or search by name. */
 export default function Browse() {
@@ -270,19 +270,19 @@ function Bar({ value }: { value: number }) {
   );
 }
 
-const s = StyleSheet.create({
+const s = themed(() => StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg },
   center: { alignItems: "center", justifyContent: "center" },
   chips: { flexDirection: "row", gap: 8, padding: 12, paddingBottom: 4 },
-  chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 18, borderWidth: 1, borderColor: C.line },
-  chipOn: { backgroundColor: C.accent, borderColor: C.accent },
+  chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: Math.min(L.pill, 18), borderWidth: 1, borderColor: C.line },
+  chipOn: { backgroundColor: C.accentSoft, borderColor: C.accent },
   chipText: { color: C.text },
   input: { backgroundColor: C.card, color: C.text, borderRadius: 8, marginHorizontal: 12, marginVertical: 8, paddingHorizontal: 12, paddingVertical: 9 },
   setHead: { paddingHorizontal: 12, paddingBottom: 10, gap: 3 },
-  setTitle: { color: C.text, fontSize: 22, fontWeight: "700" },
+  setTitle: { color: C.text, fontSize: 22, ...display() },
   tools: { flexDirection: "row", gap: 8, paddingHorizontal: 12, paddingBottom: 8, alignItems: "center" },
-  toolBtn: { flex: 1, height: 40, borderRadius: 10, borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },
-  toolOn: { borderColor: C.accent, backgroundColor: "rgba(79,140,255,0.15)" },
+  toolBtn: { flex: 1, height: 40, borderRadius: Math.min(L.pill, 18), borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },
+  toolOn: { borderColor: C.accent, backgroundColor: C.accentSoft },
   toolText: { color: C.text, fontSize: 13 },
   seg: { flexDirection: "row", backgroundColor: C.card, borderRadius: 10, padding: 3, height: 40 },
   segItem: { paddingHorizontal: 10, borderRadius: 8, alignItems: "center", justifyContent: "center" },
@@ -292,10 +292,10 @@ const s = StyleSheet.create({
   name: { color: C.text, fontWeight: "600" },
   dim: { color: C.dim, fontSize: 12 },
   small: { color: C.dim, fontSize: 10 },
-  price: { color: C.good, fontWeight: "700" },
+  price: { color: C.good, ...display() },
   tileName: { color: C.dim, fontSize: 11 },
-  tilePrice: { color: C.good, fontWeight: "700", fontSize: 13 },
+  tilePrice: { color: C.good, ...display(), fontSize: 13 },
   link: { color: C.accent, fontWeight: "600" },
   bar: { height: 4, borderRadius: 2, backgroundColor: C.line, marginTop: 2 },
   barFill: { height: 4, borderRadius: 2, backgroundColor: C.good },
-});
+}));

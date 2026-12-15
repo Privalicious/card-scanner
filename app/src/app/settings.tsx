@@ -4,7 +4,9 @@ import { DEFAULT_FEEDBACK, loadFeedback, saveFeedback, scanFeedback, type Feedba
 import { storedCounts } from "../lib/db";
 import type { GameKey } from "../lib/match";
 import { ALL_GAMES, enabledGames, GAME_LABELS, lastSync, setEnabledGames, sync } from "../lib/sync";
-import { C } from "../lib/theme";
+import { LinearGradient } from "expo-linear-gradient";
+import { useLook } from "../lib/lookContext";
+import { C, display, L, label, LOOKS, THEME_ORDER, themed, type ThemeName } from "../lib/theme";
 
 export default function Settings() {
   const [games, setGames] = useState<GameKey[]>([]);
@@ -52,7 +54,10 @@ export default function Settings() {
 
   return (
     <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={s.page}>
-      <Text style={s.h}>Games</Text>
+      <Text style={s.h}>Look</Text>
+      <LookPicker />
+
+      <Text style={[s.h, { marginTop: 16 }]}>Games</Text>
       <Text style={s.dim}>Each game's cards are stored on your phone so scanning works offline.</Text>
       <View style={s.row}>
         {ALL_GAMES.map((g) => (
@@ -101,6 +106,40 @@ export default function Settings() {
   );
 }
 
+function LookPicker() {
+  const { name, setLook } = useLook();
+  return (
+    <View style={s.looks}>
+      {THEME_ORDER.map((key: ThemeName) => {
+        const look = LOOKS[key];
+        const p = look.palette;
+        const on = key === name;
+        const frame = (look.frame.length > 1 ? look.frame : [look.frame[0], look.frame[0]]) as [string, string, ...string[]];
+        return (
+          <Pressable
+            key={key}
+            onPress={() => !on && setLook(key)}
+            style={[s.look, { backgroundColor: p.bg, borderRadius: Math.min(look.radius, 16), borderColor: on ? C.accent : C.line }, on && { borderWidth: 2 }]}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: on }}
+            accessibilityLabel={`${look.label} look`}
+          >
+            <LinearGradient colors={frame} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={[s.lookStripe, { borderRadius: Math.min(look.pill, 6) }]} />
+            <View style={{ flexDirection: "row", gap: 5 }}>
+              {[p.accent, p.accent2, p.card, p.text].map((c, i) => (
+                <View key={i} style={[s.dot, { backgroundColor: c, borderRadius: look.pill < 10 ? 2 : 6 }]} />
+              ))}
+            </View>
+            <Text style={{ color: p.text, fontSize: 15, ...(look.display ? { fontFamily: look.display } : { fontWeight: "700" }) }}>{look.label}</Text>
+            <Text style={{ color: p.dim, fontSize: 11 }} numberOfLines={2}>{look.blurb}</Text>
+            {on && <Text style={{ color: p.accent, fontSize: 11, fontWeight: "700" }}>In use</Text>}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 function Setting({ label, detail, on, onPress }: { label: string; detail?: string; on: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={s.setting} accessibilityRole="switch" accessibilityState={{ checked: on }} accessibilityLabel={label}>
@@ -115,21 +154,25 @@ function Setting({ label, detail, on, onPress }: { label: string; detail?: strin
   );
 }
 
-const s = StyleSheet.create({
-  setting: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: C.card, padding: 12, borderRadius: 10 },
+const s = themed(() => StyleSheet.create({
+  setting: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: C.card, padding: 12, borderRadius: Math.min(L.radius, 16) },
   switch: { width: 44, height: 26, borderRadius: 13, backgroundColor: C.line, padding: 3, justifyContent: "center" },
   switchOn: { backgroundColor: C.accent },
   knob: { width: 20, height: 20, borderRadius: 10, backgroundColor: "white" },
   page: { padding: 16, gap: 8 },
-  h: { color: C.text, fontSize: 18, fontWeight: "600" },
+  h: { color: C.text, fontSize: 18, ...display() },
   dim: { color: C.dim },
   row: { flexDirection: "row", gap: 8, marginVertical: 8, flexWrap: "wrap" },
-  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: C.line },
-  chipOn: { backgroundColor: C.accent, borderColor: C.accent },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: Math.min(L.pill, 18), borderWidth: 1, borderColor: C.line },
+  chipOn: { backgroundColor: C.accentSoft, borderColor: C.accent },
   chipText: { color: C.text },
-  btn: { backgroundColor: C.accent, padding: 14, borderRadius: 10, alignItems: "center", marginTop: 8 },
-  btnText: { color: "white", fontWeight: "600" },
-  box: { backgroundColor: C.card, padding: 12, borderRadius: 10, marginTop: 16, gap: 4 },
+  btn: { backgroundColor: C.accent, padding: 14, borderRadius: L.pill, alignItems: "center", marginTop: 8 },
+  btnText: { color: C.onAccent, fontWeight: "600" },
+  box: { backgroundColor: C.card, padding: 12, borderRadius: Math.min(L.radius, 16), marginTop: 16, gap: 4 },
   linkBtn: { paddingVertical: 10 },
   link: { color: C.accent },
-});
+  looks: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginVertical: 8 },
+  look: { width: "47%", flexGrow: 1, padding: 12, gap: 6, borderWidth: 1 },
+  lookStripe: { height: 6 },
+  dot: { width: 12, height: 12 },
+}));

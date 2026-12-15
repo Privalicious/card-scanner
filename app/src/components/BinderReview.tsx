@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { money, pickFinish, priceOf } from "../lib/cards";
 import type { CardRecord, PriceData } from "../lib/db";
-import { C } from "../lib/theme";
+import { C, display, L, label, themed } from "../lib/theme";
 import { CardImage } from "./CardImage";
 
 export interface Pocket {
@@ -99,18 +99,18 @@ export function BinderReview({ pockets, cols, prices, foil, onChange, onAdd, onR
   );
 }
 
-const s = StyleSheet.create({
+const s = themed(() => StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" },
-  sheet: { backgroundColor: C.bg, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 10, maxHeight: "92%" },
-  title: { color: C.text, fontSize: 18, fontWeight: "700" },
+  sheet: { backgroundColor: C.sheet, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 10, maxHeight: "92%" },
+  title: { color: C.text, fontSize: 18, ...display() },
   dim: { color: C.dim, fontSize: 12 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 4 },
   pocket: { padding: 4, borderRadius: 8, borderWidth: 1, borderColor: C.line, gap: 2 },
   unsure: { borderColor: C.warn },
   empty: { borderRadius: 4, backgroundColor: C.card, alignItems: "center", justifyContent: "center" },
   name: { color: C.text, fontSize: 12, fontWeight: "600" },
-  price: { color: C.good, fontSize: 12, fontWeight: "700" },
-  opt: { flexDirection: "row", alignItems: "center", gap: 10, padding: 8, borderRadius: 8, backgroundColor: C.card, borderWidth: 1, borderColor: "transparent" },
-  btn: { backgroundColor: C.accent, paddingVertical: 13, borderRadius: 10, alignItems: "center" },
-  btnText: { color: "white", fontWeight: "700" },
-});
+  price: { color: C.good, fontSize: 12, ...display() },
+  opt: { flexDirection: "row", alignItems: "center", gap: 10, padding: 8, borderRadius: Math.min(L.radius, 16), backgroundColor: C.card, borderWidth: 1, borderColor: "transparent" },
+  btn: { backgroundColor: C.accent, paddingVertical: 13, borderRadius: L.pill, alignItems: "center" },
+  btnText: { color: C.onAccent, fontWeight: "700" },
+}));

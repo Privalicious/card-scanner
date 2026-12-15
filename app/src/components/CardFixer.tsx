@@ -3,7 +3,7 @@ import { CardImage } from "./CardImage";
 import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { CONDITIONS, finishesFor, money, pickFinish, priceOf, type Condition } from "../lib/cards";
 import { getPrices, otherPrintings, searchByName, type CardRecord, type PriceData } from "../lib/db";
-import { C } from "../lib/theme";
+import { C, display, L, label, themed } from "../lib/theme";
 
 export interface PendingScan {
   key: string;
@@ -114,22 +114,22 @@ function dedupe(cards: CardRecord[]) {
   return cards.filter((c) => (seen.has(c.pid) ? false : (seen.add(c.pid), true)));
 }
 
-const s = StyleSheet.create({
+const s = themed(() => StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" },
-  sheet: { backgroundColor: C.bg, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 10 },
+  sheet: { backgroundColor: C.sheet, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 10 },
   head: { flexDirection: "row", gap: 12 },
   img: { width: 110, aspectRatio: 63 / 88, borderRadius: 6, backgroundColor: C.line },
   name: { color: C.text, fontSize: 17, fontWeight: "600" },
   text: { color: C.text },
   dim: { color: C.dim, fontSize: 12 },
-  price: { color: C.good, fontWeight: "600" },
+  price: { color: C.good, ...display() },
   link: { color: C.accent, fontWeight: "600" },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  chip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, borderWidth: 1, borderColor: C.line },
-  chipOn: { backgroundColor: C.accent, borderColor: C.accent },
+  chip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: Math.min(L.pill, 18), borderWidth: 1, borderColor: C.line },
+  chipOn: { backgroundColor: C.accentSoft, borderColor: C.accent },
   chipText: { color: C.text, fontSize: 12 },
   input: { backgroundColor: C.card, color: C.text, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
-  opt: { flexDirection: "row", alignItems: "center", gap: 10, padding: 6, borderRadius: 6 },
+  opt: { flexDirection: "row", alignItems: "center", gap: 10, padding: 6, borderRadius: Math.min(L.radius, 16) },
   optImg: { width: 36, aspectRatio: 63 / 88, borderRadius: 3, backgroundColor: C.line },
   actions: { flexDirection: "row", justifyContent: "space-between", paddingTop: 6 },
-});
+}));

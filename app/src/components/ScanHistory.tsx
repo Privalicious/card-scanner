@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { listScanLog, type CardRecord, type ScanLogItem } from "../lib/db";
-import { C } from "../lib/theme";
+import { C, display, L, label, themed } from "../lib/theme";
 import { CardImage } from "./CardImage";
 
 type Item = ScanLogItem & CardRecord;
@@ -60,15 +60,15 @@ export function ScanHistory({ onRestore, onClose }: { onRestore: (items: Item[])
   );
 }
 
-const s = StyleSheet.create({
+const s = themed(() => StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" },
-  sheet: { backgroundColor: C.bg, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 10, height: "80%" },
-  title: { color: C.text, fontSize: 18, fontWeight: "700" },
+  sheet: { backgroundColor: C.sheet, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 10, height: "80%" },
+  title: { color: C.text, fontSize: 18, ...display() },
   link: { color: C.accent, fontWeight: "600" },
   dim: { color: C.dim, fontSize: 12 },
   day: { color: C.dim, fontSize: 12, fontWeight: "700", paddingTop: 10, paddingBottom: 4 },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   name: { color: C.text, fontWeight: "600" },
-  btn: { backgroundColor: C.card, paddingVertical: 11, borderRadius: 10, alignItems: "center" },
+  btn: { backgroundColor: C.card, paddingVertical: 11, borderRadius: L.pill, alignItems: "center" },
   btnText: { color: C.text, fontWeight: "600" },
-});
+}));

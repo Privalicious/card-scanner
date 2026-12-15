@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { DEFAULT_FILTERS, SORT_LABELS, type Filters, type Show, type SortKey } from "../lib/filters";
-import { C } from "../lib/theme";
+import { C, display, L, label, themed } from "../lib/theme";
 
 const MTG_COLORS: [string, string][] = [["W", "White"], ["U", "Blue"], ["B", "Black"], ["R", "Red"], ["G", "Green"], ["C", "Colourless"], ["M", "Multicolour"]];
 const MTG_TYPES = ["Creature", "Instant", "Sorcery", "Artifact", "Enchantment", "Planeswalker", "Land", "Battle", "Token"];
@@ -147,25 +147,25 @@ function Segmented<T extends string>({ options, value, onChange }: { options: [T
   );
 }
 
-const s = StyleSheet.create({
+const s = themed(() => StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)" },
-  sheet: { maxHeight: "85%", backgroundColor: "#1b1e26", borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 20 },
-  handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: "#454a57", alignSelf: "center", marginBottom: 8 },
+  sheet: { maxHeight: "85%", backgroundColor: C.sheet, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 20 },
+  handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: C.line, alignSelf: "center", marginBottom: 8 },
   head: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 },
-  title: { color: C.text, fontSize: 20, fontWeight: "700" },
+  title: { color: C.text, fontSize: 20, ...display() },
   reset: { color: C.accent, fontWeight: "600", fontSize: 15 },
   label: { color: C.dim, fontSize: 12, fontWeight: "600", letterSpacing: 0.8, textTransform: "uppercase" },
   grid: { flexDirection: "row", flexWrap: "wrap", margin: -4 },
-  toggle: { minHeight: 40, borderRadius: 10, borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 6 },
-  toggleOn: { borderColor: C.accent, backgroundColor: "rgba(79,140,255,0.15)" },
+  toggle: { minHeight: 40, borderRadius: Math.min(L.pill, 18), borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 6 },
+  toggleOn: { borderColor: C.accent, backgroundColor: C.accentSoft },
   toggleText: { color: C.text, fontSize: 12, textAlign: "center" },
   toggleTextOn: { color: C.accent, fontWeight: "600" },
   input: { flex: 1, height: 40, borderRadius: 10, backgroundColor: C.bg, color: C.text, paddingHorizontal: 8, fontSize: 14 },
   dim: { color: C.dim },
   seg: { flexDirection: "row", backgroundColor: C.bg, borderRadius: 10, padding: 3, height: 40 },
   segItem: { flex: 1, borderRadius: 8, alignItems: "center", justifyContent: "center" },
-  segOn: { backgroundColor: "#353a47" },
+  segOn: { backgroundColor: C.raised },
   segText: { color: C.dim, fontSize: 13 },
-  apply: { marginTop: 8, height: 50, borderRadius: 12, backgroundColor: C.accent, alignItems: "center", justifyContent: "center" },
-  applyText: { color: "white", fontWeight: "700", fontSize: 16 },
-});
+  apply: { marginTop: 8, height: 50, borderRadius: L.pill, backgroundColor: C.accent, alignItems: "center", justifyContent: "center" },
+  applyText: { color: C.onAccent, fontWeight: "700", fontSize: 16 },
+}));

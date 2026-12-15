@@ -21,7 +21,10 @@ import type { Features, GameKey } from "../lib/match";
 import { cameraFingerprints, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
 import { matchLines, matchText, rawLines } from "../lib/scanner";
 import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
-import { C } from "../lib/theme";
+import { GradButton, frameBorder } from "../components/Themed";
+import { C, display, L, label, themed } from "../lib/theme";
+
+const sides = (c: string) => ({ borderTopColor: c, borderRightColor: c, borderBottomColor: c, borderLeftColor: c });
 
 /** How long a card must read the same uncertain way before scanning stops to ask. */
 const ASK_AFTER_MS = 900;
@@ -435,9 +438,7 @@ export default function Scan() {
                 <Text style={s.dim}>Clear</Text>
               </Pressable>
             )}
-            <Pressable onPress={saveAll} disabled={!pending.length} style={[s.saveBtn, !pending.length && { opacity: 0.4 }]}>
-              <Text style={s.btnText}>{saveBinder ? "Save to binder" : "Add to collection"}</Text>
-            </Pressable>
+            <GradButton small onPress={saveAll} disabled={!pending.length} label={saveBinder ? "Save to binder" : "Add to collection"} />
           </View>
         </View>
 
@@ -478,7 +479,7 @@ export default function Scan() {
           </View>
         ) : (
         <View style={s.guideWrap} pointerEvents="none">
-          <View ref={guideRef} onLayout={measureGuide} style={[s.guide, status?.tone === "good" && { borderColor: C.good }, status?.tone === "warn" && { borderColor: C.warn }]} />
+          <View ref={guideRef} onLayout={measureGuide} style={[s.guide, frameBorder(), status?.tone === "good" && sides(C.good), status?.tone === "warn" && sides(C.warn)]} />
           <View style={s.statusBox}>
             <Text style={s.statusText} numberOfLines={1}>
               {paused ? "Paused" : review ? "Waiting for you" : status?.text ?? "Hold a card in the frame"}
@@ -617,8 +618,8 @@ type IconName = ComponentProps<typeof MaterialCommunityIcons>["name"];
 function Chip({ label, on, icon, iconOnly, onPress }: { label: string; on?: boolean; icon?: IconName; iconOnly?: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={[s.chip, on && s.chipOn, iconOnly && { paddingHorizontal: 10 }]} hitSlop={4} accessibilityLabel={label}>
-      {icon && <MaterialCommunityIcons name={icon} size={iconOnly ? 17 : 15} color="white" />}
-      {!iconOnly && <Text style={s.chipText} numberOfLines={1}>{label}</Text>}
+      {icon && <MaterialCommunityIcons name={icon} size={iconOnly ? 17 : 15} color={on ? C.onAccent : C.text} />}
+      {!iconOnly && <Text style={[s.chipText, on && { color: C.onAccent, fontWeight: "700" }]} numberOfLines={1}>{label}</Text>}
     </Pressable>
   );
 }
@@ -636,49 +637,49 @@ export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Pro
   );
 }
 
-const s = StyleSheet.create({
+const s = themed(() => StyleSheet.create({
   fill: { flex: 1, backgroundColor: "transparent" },
   center: { alignItems: "center", justifyContent: "center", gap: 12, backgroundColor: C.bg, padding: 24 },
   text: { color: C.text, fontSize: 15 },
   dim: { color: C.dim, fontSize: 12 },
   link: { color: C.accent, fontWeight: "600" },
-  btn: { backgroundColor: C.accent, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 10 },
-  btnText: { color: "white", fontWeight: "600" },
-  tally: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: "rgba(20,22,28,0.92)", paddingHorizontal: 14, paddingVertical: 8 },
-  tallyBig: { color: C.good, fontSize: 24, fontWeight: "700" },
-  saveBtn: { backgroundColor: C.accent, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
+  btn: { backgroundColor: C.accent, paddingHorizontal: 18, paddingVertical: 12, borderRadius: L.pill },
+  btnText: { color: C.onAccent, fontWeight: "600" },
+  tally: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: C.overlay, paddingHorizontal: 14, paddingVertical: 10, marginHorizontal: 10, marginTop: 6, borderRadius: Math.min(L.radius, 20), borderWidth: 1, borderColor: C.line },
+  tallyBig: { color: C.text, fontSize: 28, ...display() },
+  saveBtn: { backgroundColor: C.accent, paddingHorizontal: 12, paddingVertical: 8, borderRadius: L.pill },
   chipScroll: { flexGrow: 0 },
   topRow: { flexDirection: "row", gap: 6, paddingHorizontal: 10, paddingTop: 8 },
-  chip: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: 170, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: "rgba(0,0,0,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.2)" },
-  chipOn: { backgroundColor: "rgba(79,140,255,0.85)", borderColor: C.accent },
-  chipText: { color: "white", fontSize: 13 },
+  chip: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: 170, paddingHorizontal: 12, paddingVertical: 7, borderRadius: Math.min(L.pill, 18), backgroundColor: C.overlay, borderWidth: 1, borderColor: C.line },
+  chipOn: { backgroundColor: C.accent, borderColor: C.accent },
+  chipText: { color: C.text, fontSize: 13 },
   guideWrap: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 8 },
-  guide: { height: "78%", aspectRatio: 63 / 88, borderWidth: 2, borderColor: "rgba(255,255,255,0.7)", borderRadius: 14 },
-  statusBox: { marginTop: 8, backgroundColor: "rgba(0,0,0,0.7)", paddingHorizontal: 12, paddingVertical: 5, borderRadius: 8, alignItems: "center", maxWidth: "90%" },
-  statusText: { color: "white", fontWeight: "600" },
+  guide: { height: "78%", aspectRatio: 63 / 88, borderWidth: 3, borderRadius: Math.min(L.radius, 18) },
+  statusBox: { marginTop: 8, backgroundColor: C.overlay, paddingHorizontal: 14, paddingVertical: 6, borderRadius: Math.min(L.pill, 16), alignItems: "center", maxWidth: "90%" },
+  statusText: { color: C.text, fontWeight: "600" },
   readText: { color: C.dim, fontSize: 11 },
   page: { height: "72%", maxWidth: "94%", borderWidth: 2, borderColor: "rgba(255,255,255,0.75)", borderRadius: 10, overflow: "hidden" },
   pocketGuide: { flex: 1, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.45)" },
   shutter: { marginTop: 12, width: 68, height: 68, borderRadius: 34, borderWidth: 4, borderColor: "white", alignItems: "center", justifyContent: "center" },
   shutterInner: { width: 52, height: 52, borderRadius: 26, backgroundColor: "white" },
-  flash: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.78)", padding: 12, borderRadius: 16, gap: 4, maxWidth: "80%" },
+  flash: { alignItems: "center", backgroundColor: C.overlay, padding: 12, borderRadius: 16, gap: 4, maxWidth: "80%" },
   flashImg: { borderRadius: 10, borderWidth: 3 },
-  flashName: { color: "white", fontWeight: "700", fontSize: 16 },
-  flashPrice: { color: C.good, fontWeight: "700" },
+  flashName: { color: C.text, fontWeight: "700", fontSize: 16 },
+  flashPrice: { color: C.good, ...display() },
   target: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 2, maxWidth: 190 },
   targetText: { color: C.accent, fontSize: 12, fontWeight: "600" },
-  undoBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, backgroundColor: "#2b3242", paddingHorizontal: 14, paddingVertical: 10 },
+  undoBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, backgroundColor: C.raised, paddingHorizontal: 14, paddingVertical: 10 },
   undoText: { color: C.text, flex: 1 },
   rawText: { color: "#e0e0e0", fontSize: 10, marginTop: 6, backgroundColor: "rgba(0,0,0,0.75)", padding: 6, borderRadius: 6, maxWidth: "90%" },
-  list: { height: "30%", backgroundColor: "rgba(20,22,28,0.95)" },
+  list: { height: "30%", backgroundColor: C.bg, borderTopLeftRadius: Math.min(L.radius, 22), borderTopRightRadius: Math.min(L.radius, 22), overflow: "hidden" },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   rowImg: { width: 32, aspectRatio: 63 / 88, borderRadius: 3, backgroundColor: C.line },
   rowName: { color: C.text, fontWeight: "600", fontSize: 14 },
   rowSub: { color: C.dim, fontSize: 11 },
-  rowPrice: { color: C.good, fontWeight: "600" },
+  rowPrice: { color: C.good, ...display() },
   reviewWrap: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
   review: { backgroundColor: C.bg, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 4 },
-  reviewTitle: { color: C.text, fontSize: 18, fontWeight: "700" },
-  opt: { flexDirection: "row", alignItems: "center", gap: 10, padding: 8, borderRadius: 8, backgroundColor: C.card },
+  reviewTitle: { color: C.text, fontSize: 18, ...display() },
+  opt: { flexDirection: "row", alignItems: "center", gap: 10, padding: 8, borderRadius: Math.min(L.radius, 16), backgroundColor: C.card },
   optImg: { width: 40, aspectRatio: 63 / 88, borderRadius: 3, backgroundColor: C.line },
-});
+}));

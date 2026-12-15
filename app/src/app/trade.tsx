@@ -10,7 +10,7 @@ import {
   type CardRecord, type CollectionItem, type PriceData,
 } from "../lib/db";
 import { enabledGames, GAME_LABELS } from "../lib/sync";
-import { C } from "../lib/theme";
+import { C, display, L, label, themed } from "../lib/theme";
 import { tradeTotals, type TradeItem, type TradeSide } from "../lib/trade";
 
 type Basis = "market" | "low";
@@ -271,34 +271,34 @@ function AddSheet({ side, onPick, onClose }: { side: TradeSide; onPick: (c: Card
   );
 }
 
-const s = StyleSheet.create({
+const s = themed(() => StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg },
-  summary: { margin: 12, padding: 14, borderRadius: 14, backgroundColor: C.card, gap: 8 },
+  summary: { margin: 12, padding: 14, borderRadius: Math.min(L.radius, 16), backgroundColor: C.card, gap: 8 },
   totals: { flexDirection: "row", alignItems: "center", gap: 8 },
-  total: { color: C.text, fontSize: 24, fontWeight: "700" },
+  total: { color: C.text, fontSize: 24, ...display() },
   verdict: { fontWeight: "700", fontSize: 15 },
   basis: { flexDirection: "row", backgroundColor: C.bg, borderRadius: 10, padding: 3 },
   seg: { flex: 1, paddingVertical: 7, borderRadius: 8, alignItems: "center" },
-  segOn: { backgroundColor: "#2b3242" },
+  segOn: { backgroundColor: C.raised },
   segText: { color: C.text, fontSize: 13 },
   done: { color: C.good, marginHorizontal: 16, marginBottom: 4 },
   side: { marginHorizontal: 12, marginTop: 10 },
   sideHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6 },
-  h: { color: C.text, fontSize: 17, fontWeight: "700" },
-  addBtn: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: C.accent, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16 },
+  h: { color: C.text, fontSize: 17, ...display() },
+  addBtn: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: C.accent, paddingHorizontal: 12, paddingVertical: 7, borderRadius: L.pill },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   name: { color: C.text, fontWeight: "600" },
   dim: { color: C.dim, fontSize: 12 },
-  price: { color: C.good, fontWeight: "700" },
+  price: { color: C.good, ...display() },
   link: { color: C.accent, fontWeight: "600" },
-  mini: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, borderWidth: 1, borderColor: C.line },
-  miniOn: { backgroundColor: C.accent, borderColor: C.accent },
+  mini: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: Math.min(L.pill, 18), borderWidth: 1, borderColor: C.line },
+  miniOn: { backgroundColor: C.accentSoft, borderColor: C.accent },
   qty: { flexDirection: "row", alignItems: "center", gap: 10 },
   qtyBtn: { color: C.accent, fontSize: 20, paddingHorizontal: 4 },
-  btn: { backgroundColor: C.accent, padding: 14, borderRadius: 10, alignItems: "center" },
-  btnText: { color: "white", fontWeight: "600" },
+  btn: { backgroundColor: C.accent, padding: 14, borderRadius: L.pill, alignItems: "center" },
+  btnText: { color: C.onAccent, fontWeight: "600" },
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" },
-  sheet: { backgroundColor: C.bg, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 8, height: "85%" },
+  sheet: { backgroundColor: C.sheet, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 8, height: "85%" },
   input: { backgroundColor: C.card, color: C.text, borderRadius: 10, paddingHorizontal: 12, height: 44 },
-  tradeTag: { color: "white", backgroundColor: C.accent, fontSize: 11, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, overflow: "hidden" },
-});
+  tradeTag: { color: C.onAccent, backgroundColor: C.accent, fontSize: 11, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, overflow: "hidden" },
+}));

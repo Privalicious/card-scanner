@@ -2,7 +2,7 @@ import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { createBinder, listBinders, type Binder } from "../lib/db";
-import { C } from "../lib/theme";
+import { C, display, L, label, themed } from "../lib/theme";
 
 /** Bottom sheet to choose a binder (or none), with a box to make a new one. */
 export function BinderPicker({ current, title = "Choose a binder", onPick, onClose }: {
@@ -63,16 +63,16 @@ export function BinderPicker({ current, title = "Choose a binder", onPick, onClo
   );
 }
 
-const s = StyleSheet.create({
+const s = themed(() => StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
-  sheet: { backgroundColor: C.bg, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 10 },
-  title: { color: C.text, fontSize: 18, fontWeight: "700" },
-  row: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 10, backgroundColor: C.card },
+  sheet: { backgroundColor: C.sheet, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 10 },
+  title: { color: C.text, fontSize: 18, ...display() },
+  row: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: Math.min(L.radius, 16), backgroundColor: C.card },
   rowOn: { borderWidth: 1, borderColor: C.accent },
   text: { color: C.text, flex: 1 },
   dim: { color: C.dim },
   newRow: { flexDirection: "row", gap: 8, alignItems: "center" },
   input: { flex: 1, backgroundColor: C.card, color: C.text, borderRadius: 10, paddingHorizontal: 12, height: 44 },
-  btn: { backgroundColor: C.accent, paddingHorizontal: 16, height: 44, borderRadius: 10, justifyContent: "center" },
-  btnText: { color: "white", fontWeight: "600" },
-});
+  btn: { backgroundColor: C.accent, paddingHorizontal: 16, height: 44, borderRadius: L.pill, justifyContent: "center" },
+  btnText: { color: C.onAccent, fontWeight: "600" },
+}));

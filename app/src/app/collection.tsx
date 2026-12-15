@@ -15,7 +15,8 @@ import {
   type Binder, type CardRecord, type CollectionItem, type PriceData, type WantItem,
 } from "../lib/db";
 import { GAME_LABELS } from "../lib/sync";
-import { C } from "../lib/theme";
+import { FoilCard } from "../components/Themed";
+import { C, display, L, label, themed } from "../lib/theme";
 
 type Row = CollectionItem & CardRecord;
 type Tab = "owned" | "wants";
@@ -111,15 +112,15 @@ export default function Collection() {
       </View>
       {tab === "owned" ? (
         <>
-          <View style={s.hero}>
-            <Text style={s.dim}>Value of {shelfLabel}</Text>
+          <FoilCard style={s.heroRing}>
+            <Text style={label()}>Value of {shelfLabel}</Text>
             <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" }}>
               <Text style={s.big}>{money(total)}</Text>
               <Text style={s.dim}>{count} card{count === 1 ? "" : "s"}</Text>
             </View>
             {shelf.kind === "all" && !query && <DayChange points={history} />}
             {shelf.kind === "all" && !query && <ValueChart points={history} />}
-          </View>
+          </FoilCard>
 
           {shelf.kind === "all" && !query && movers.length > 0 && (
             <View style={{ marginBottom: 6 }}>
@@ -338,8 +339,8 @@ function ValueChart({ points }: { points: { day: string; value: number }[] }) {
   return (
     <View style={{ marginTop: 8, gap: 4 }}>
       <View style={{ flexDirection: "row", alignItems: "flex-end", height: 56, gap: 2 }}>
-        {last.map((p) => (
-          <View key={p.day} style={{ flex: 1, height: `${Math.max(4, ((p.value - floor) / Math.max(0.01, max - floor)) * 100)}%`, backgroundColor: C.accent, borderRadius: 2, opacity: 0.85 }} />
+        {last.map((p, i) => (
+          <View key={p.day} style={{ flex: 1, height: `${Math.max(4, ((p.value - floor) / Math.max(0.01, max - floor)) * 100)}%`, backgroundColor: i === last.length - 1 ? C.accent2 : C.accent, borderRadius: 2, opacity: i === last.length - 1 ? 1 : 0.55 }} />
         ))}
       </View>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
@@ -372,15 +373,16 @@ function Tag({ label, on, onPress }: { label: string; on: boolean; onPress: () =
   );
 }
 
-const s = StyleSheet.create({
+const s = themed(() => StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg },
-  hero: { margin: 12, marginBottom: 8, padding: 14, borderRadius: 14, backgroundColor: C.card, gap: 2 },
+  hero: { margin: 12, marginBottom: 8, padding: 14, borderRadius: Math.min(L.radius, 16), backgroundColor: C.card, gap: 2 },
   tabs: { flexDirection: "row", gap: 8, paddingHorizontal: 12, paddingTop: 10 },
-  tab: { flex: 1, paddingVertical: 9, borderRadius: 10, backgroundColor: C.card, alignItems: "center" },
-  tabOn: { backgroundColor: "#2b3242", borderWidth: 1, borderColor: C.accent },
+  tab: { flex: 1, paddingVertical: 9, borderRadius: Math.min(L.pill, 18), backgroundColor: C.card, alignItems: "center" },
+  tabOn: { backgroundColor: C.raised, borderWidth: 1, borderColor: C.accent },
   tabText: { color: C.dim, fontSize: 13 },
-  section: { color: C.dim, fontSize: 11, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.6, paddingHorizontal: 16, paddingVertical: 6 },
-  big: { color: C.text, fontSize: 28, fontWeight: "700" },
+  section: { ...label(), paddingHorizontal: 16, paddingVertical: 6 },
+  heroRing: { margin: 12, marginBottom: 8 },
+  big: { color: C.text, fontSize: 36, ...display() },
   dim: { color: C.dim, fontSize: 12 },
   link: { color: C.accent, fontWeight: "600" },
   input: { flex: 1, backgroundColor: C.card, color: C.text, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
@@ -388,18 +390,18 @@ const s = StyleSheet.create({
   mover: { width: 84, gap: 2, alignItems: "flex-start" },
   moverName: { color: C.text, fontSize: 11, width: 84 },
   shelves: { gap: 8, paddingHorizontal: 12, paddingBottom: 10 },
-  shelf: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: C.line, maxWidth: 200 },
-  shelfOn: { backgroundColor: C.accent, borderColor: C.accent },
+  shelf: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: Math.min(L.pill, 18), borderWidth: 1, borderColor: C.line, maxWidth: 200 },
+  shelfOn: { backgroundColor: C.accentSoft, borderColor: C.accent },
   row: { flexDirection: "row", gap: 10, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   name: { color: C.text, fontWeight: "600" },
-  price: { color: C.good, fontWeight: "600" },
+  price: { color: C.good, ...display() },
   tags: { flexDirection: "row", gap: 6, marginTop: 2 },
-  tag: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, borderWidth: 1, borderColor: C.line },
+  tag: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: Math.min(L.pill, 18), borderWidth: 1, borderColor: C.line },
   qty: { flexDirection: "row", alignItems: "center", gap: 10 },
   qtyBtn: { color: C.accent, fontSize: 20, paddingHorizontal: 4 },
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "center", padding: 24 },
-  dialog: { backgroundColor: C.bg, borderRadius: 14, padding: 16, gap: 10 },
-  dialogTitle: { color: C.text, fontSize: 18, fontWeight: "700" },
-  btn: { backgroundColor: C.accent, padding: 12, borderRadius: 10, alignItems: "center" },
-  btnText: { color: "white", fontWeight: "600", textAlign: "center" },
-});
+  dialog: { backgroundColor: C.bg, borderRadius: Math.min(L.radius, 16), padding: 16, gap: 10 },
+  dialogTitle: { color: C.text, fontSize: 18, ...display() },
+  btn: { backgroundColor: C.accent, padding: 12, borderRadius: L.pill, alignItems: "center" },
+  btnText: { color: C.onAccent, fontWeight: "600", textAlign: "center" },
+}));

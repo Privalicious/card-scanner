@@ -80,6 +80,12 @@ def swipe_up():
     time.sleep(1.5)
 
 
+def swipe_down():
+    w, h = screen()
+    adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.3)), str(w // 2), str(int(h * 0.8)), "300")
+    time.sleep(1.5)
+
+
 def swipe_left():
     w, h = screen()
     adb("shell", "input", "swipe", str(int(w * 0.88)), str(h // 2), str(int(w * 0.1)), str(h // 2), "250")
@@ -240,6 +246,22 @@ tap(r"^Done$")
 time.sleep(2)
 shot("end")
 
+# Looks: switch to each one and capture Settings, Collection and the scanner
+for key, label in (("holo", "Holo"), ("brass", "Brass"), ("prism", "Prism Glass"), ("grimoire", "Grimoire"), ("neon", "Neon Arcade")):
+    tab("Settings")
+    time.sleep(2)
+    swipe_down()
+    swipe_down()
+    tap(rf"^{label} look$", required=key != "holo")
+    time.sleep(3)
+    shot(f"look-{key}-settings")
+    tab("Collection")
+    time.sleep(2)
+    shot(f"look-{key}-collection")
+    tab("Scan")
+    time.sleep(4)
+    shot(f"look-{key}-scan")
+
 log = adb("logcat", "-d")
 with open(os.path.join(OUT, "logcat.txt"), "w") as f:
     f.write(log)
@@ -253,3 +275,4 @@ if js_errors:
     failures.append(f"{len(js_errors)} error lines in the log")
 print("\n".join(["FAILURES:"] + failures) if failures else "walkthrough passed")
 sys.exit(1 if failures else 0)
+

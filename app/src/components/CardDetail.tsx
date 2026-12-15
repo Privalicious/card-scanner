@@ -9,7 +9,7 @@ import {
   type CardDetails, type CardRecord, type PriceData,
 } from "../lib/db";
 import { GAME_LABELS } from "../lib/sync";
-import { C } from "../lib/theme";
+import { C, display, L, label, themed } from "../lib/theme";
 import { BinderPicker } from "./BinderPicker";
 import { CardImage } from "./CardImage";
 
@@ -65,7 +65,7 @@ export function CardDetail({ cards, index, prices, onClose }: {
   );
 }
 
-const LEGAL_COLORS: Record<string, string> = { legal: C.good, banned: C.bad, restricted: C.warn, "not legal": C.line };
+const legalColor = (status: string) => ({ legal: C.good, banned: C.bad, restricted: C.warn, "not legal": C.line } as Record<string, string>)[status];
 
 const CardPage = memo(function CardPage({ card, width, height, known }: { card: CardRecord; width: number; height: number; known?: PriceData }) {
   const [prices, setPrices] = useState<PriceData | undefined>(known);
@@ -158,9 +158,9 @@ const CardPage = memo(function CardPage({ card, width, height, known }: { card: 
           <Text style={s.h}>Formats</Text>
           <View style={s.row}>
             {details.legal.map(([fmt, status]) => (
-              <View key={fmt} style={[s.legal, { borderColor: LEGAL_COLORS[status] }, status === "legal" && { backgroundColor: "rgba(62,207,142,0.15)" }]}>
+              <View key={fmt} style={[s.legal, { borderColor: legalColor(status) }, status === "legal" && { backgroundColor: C.accentSoft }]}>
                 <Text style={[s.text, { fontSize: 13, textTransform: "capitalize" }]}>{fmt}</Text>
-                <Text style={{ fontSize: 11, color: status === "not legal" ? C.dim : LEGAL_COLORS[status] }}>{status}</Text>
+                <Text style={{ fontSize: 11, color: status === "not legal" ? C.dim : legalColor(status) }}>{status}</Text>
               </View>
             ))}
           </View>
@@ -193,25 +193,25 @@ const CardPage = memo(function CardPage({ card, width, height, known }: { card: 
   );
 });
 
-const s = StyleSheet.create({
+const s = themed(() => StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 8 },
   content: { padding: 16, gap: 10, paddingBottom: 40 },
-  name: { color: C.text, fontSize: 22, fontWeight: "700", marginTop: 4 },
-  h: { color: C.text, fontWeight: "700", marginTop: 8, fontSize: 15 },
+  name: { color: C.text, fontSize: 22, ...display(), marginTop: 4 },
+  h: { color: C.text, ...display(), marginTop: 8, fontSize: 15 },
   text: { color: C.text },
   label: { color: C.dim, fontSize: 11, textTransform: "uppercase", letterSpacing: 0.5 },
   dim: { color: C.dim },
-  price: { color: C.good, fontWeight: "700" },
+  price: { color: C.good, ...display() },
   link: { color: C.accent, fontWeight: "600" },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  priceRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 10, borderRadius: 8, backgroundColor: C.card, borderWidth: 1, borderColor: "transparent" },
+  priceRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 10, borderRadius: Math.min(L.radius, 16), backgroundColor: C.card, borderWidth: 1, borderColor: "transparent" },
   priceRowOn: { borderColor: C.accent },
-  chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: C.line, maxWidth: 180 },
-  chipOn: { backgroundColor: C.accent, borderColor: C.accent },
+  chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: Math.min(L.pill, 18), borderWidth: 1, borderColor: C.line, maxWidth: 180 },
+  chipOn: { backgroundColor: C.accentSoft, borderColor: C.accent },
   qtyBtn: { color: C.accent, fontSize: 22, paddingHorizontal: 6 },
-  btn: { backgroundColor: C.accent, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8 },
-  btnText: { color: "white", fontWeight: "600" },
-  legal: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5, minWidth: 92 },
-  textBox: { backgroundColor: C.card, borderRadius: 10, padding: 12, gap: 8 },
-});
+  btn: { backgroundColor: C.accent, paddingHorizontal: 14, paddingVertical: 10, borderRadius: L.pill },
+  btnText: { color: C.onAccent, fontWeight: "600" },
+  legal: { borderWidth: 1, borderRadius: Math.min(L.pill, 18), paddingHorizontal: 10, paddingVertical: 5, minWidth: 92 },
+  textBox: { backgroundColor: C.card, borderRadius: Math.min(L.radius, 16), padding: 12, gap: 8 },
+}));
