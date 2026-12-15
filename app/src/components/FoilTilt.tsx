@@ -22,8 +22,10 @@ export function FoilTilt({ width, height, foil, children }: { width: number; hei
     const clamp = (v: number) => Math.max(-1, Math.min(1, v));
     const nx = clamp((x - rest.value.x) / 2.5);
     const ny = clamp((y - rest.value.y) / 2.5);
-    tx.value += (nx - tx.value) * 0.2;
-    ty.value += (ny - ty.value) * 0.2;
+    // Only write when it visibly moves: a phone lying still then leaves the screen idle (saves battery,
+    // and lets UI tests read the screen)
+    if (Math.abs(nx - tx.value) > 0.004) tx.value += (nx - tx.value) * 0.2;
+    if (Math.abs(ny - ty.value) > 0.004) ty.value += (ny - ty.value) * 0.2;
   });
 
   const card = useAnimatedStyle(() => ({
