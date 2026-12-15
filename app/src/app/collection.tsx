@@ -115,7 +115,7 @@ export default function Collection() {
             <Text style={s.dim}>Value of {shelfLabel}</Text>
             <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" }}>
               <Text style={s.big}>{money(total)}</Text>
-              <Text style={s.dim}>{count} cards</Text>
+              <Text style={s.dim}>{count} card{count === 1 ? "" : "s"}</Text>
             </View>
             {shelf.kind === "all" && !query && <DayChange points={history} />}
             {shelf.kind === "all" && !query && <ValueChart points={history} />}

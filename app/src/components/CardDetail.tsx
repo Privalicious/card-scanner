@@ -176,7 +176,7 @@ const CardPage = memo(function CardPage({ card, width, height, known }: { card: 
               ) : (
                 <View key={i} style={{ gap: 1 }}>
                   <Text style={s.label}>{label}</Text>
-                  <Text style={s.text} selectable>{value}</Text>
+                  <Text style={s.text} selectable>{value.replace(/;\s*/g, ", ")}</Text>
                 </View>
               ),
             )}

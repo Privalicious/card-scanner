@@ -207,7 +207,7 @@ pos = find(r"have \d")
 if pos:
     adb("shell", "input", "tap", str(pos[0]), str(pos[1]))
     time.sleep(1)
-tap(r"^Done$")
+tap(r"^Done$", required=False)  # picking a card can already close the keyboard and sheet focus
 tap(r"Add a card you get")
 time.sleep(2)
 adb("shell", "input", "text", "jinx")
