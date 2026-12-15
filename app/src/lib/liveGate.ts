@@ -5,6 +5,8 @@ export interface GateOptions {
   clearAfterMs: number;
   /** Quiet time after any add, so you can swap cards without the old one re-reading */
   cooldownMs: number;
+  /** The same read must hold this long (from its first frame) before it is added, so a half-swapped frame showing two cards can't be */
+  steadyMs: number;
 }
 
 /**
@@ -18,13 +20,14 @@ export interface GateOptions {
 export class LiveScanGate {
   private streakKey: string | null = null;
   private streak = 0;
+  private streakAt = 0;
   private lastAddedFamily: string | null = null;
   private lastSeenAt = 0;
   private cooldownUntil = 0;
   private readonly o: GateOptions;
 
   constructor(options: Partial<GateOptions> = {}) {
-    this.o = { needed: 2, clearAfterMs: 1200, cooldownMs: 1500, ...options };
+    this.o = { needed: 2, clearAfterMs: 1200, cooldownMs: 1500, steadyMs: 0, ...options };
   }
 
   /**
@@ -59,12 +62,18 @@ export class LiveScanGate {
     else {
       this.streakKey = k;
       this.streak = 1;
+      this.streakAt = now;
     }
-    if (this.streak >= needed && family !== this.lastAddedFamily) {
+    if (this.streak >= needed && now - this.streakAt >= this.o.steadyMs && family !== this.lastAddedFamily) {
       this.markAdded(family, now);
       return true;
     }
     return false;
+  }
+
+  /** Change the quiet time after each add. */
+  setCooldown(ms: number) {
+    this.o.cooldownMs = ms;
   }
 
   /** Record an add made by hand (e.g. picked from the "which card" panel). */

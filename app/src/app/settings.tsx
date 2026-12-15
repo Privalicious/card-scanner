@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { DEFAULT_FEEDBACK, loadFeedback, saveFeedback, scanFeedback, type FeedbackPrefs } from "../lib/feedback";
+import { DEFAULT_FEEDBACK, DEFAULT_SCAN_PAUSE, loadFeedback, loadScanPause, saveScanPause, SCAN_PAUSES, saveFeedback, scanFeedback, type FeedbackPrefs } from "../lib/feedback";
 import { storedCounts } from "../lib/db";
 import { DEFAULT_SELL_THRESHOLD, loadSellThreshold, saveSellThreshold, SELL_THRESHOLDS } from "../lib/sell";
 import type { GameKey } from "../lib/match";
@@ -21,6 +21,8 @@ export default function Settings() {
 
   const [fb, setFb] = useState<FeedbackPrefs>(DEFAULT_FEEDBACK);
   const [sellAt, setSellAt] = useState(DEFAULT_SELL_THRESHOLD);
+  const [pause, setPause] = useState(DEFAULT_SCAN_PAUSE);
+  useEffect(() => { loadScanPause().then(setPause).catch(() => {}); }, []);
   useEffect(() => { loadSellThreshold().then(setSellAt).catch(() => {}); }, []);
   const [counts, setCounts] = useState<Record<string, { cards: number; sets: number }>>({});
 
@@ -141,6 +143,17 @@ export default function Settings() {
       <Setting label="Beep" detail="One high beep when sure, two low beeps when you should check the printing" on={fb.sound} onPress={() => setFeedback({ sound: !fb.sound })} />
       <Setting label="Vibrate" on={fb.vibrate} onPress={() => setFeedback({ vibrate: !fb.vibrate })} />
       <Setting label="Show the card" detail="The scanned card appears big for a moment" on={fb.flash} onPress={() => setFeedback({ flash: !fb.flash })} />
+
+      <Text style={[s.h, { marginTop: 20 }]}>Pause between cards</Text>
+      <Text style={s.dim}>After adding a card, the scanner waits this long before reading the next one, so you can swap cards.</Text>
+      <View style={s.row}>
+        {SCAN_PAUSES.map((v) => (
+          <Pressable key={v} onPress={() => { setPause(v); saveScanPause(v).catch(() => {}); }}
+            style={[s.chip, pause === v && s.chipOn]} accessibilityLabel={`Pause ${v} seconds`}>
+            <Text style={s.chipText}>{v} s</Text>
+          </Pressable>
+        ))}
+      </View>
 
       <Text style={[s.h, { marginTop: 20 }]}>Selling</Text>
       <Text style={s.dim}>Cards worth at least this much go in "To list"; the rest are bulk.</Text>

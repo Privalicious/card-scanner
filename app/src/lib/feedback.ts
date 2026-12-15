@@ -74,3 +74,14 @@ export function askFeedback() {
   if (prefs.vibrate) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
   if (prefs.sound) beep(sounds().check);
 }
+
+/** Seconds the scanner waits after adding a card, so you can swap to the next one. */
+export const SCAN_PAUSES = [1.5, 2.5, 3.5, 5];
+export const DEFAULT_SCAN_PAUSE = 2.5;
+export async function loadScanPause(): Promise<number> {
+  const v = Number(await getMeta("scanPause"));
+  return SCAN_PAUSES.includes(v) ? v : DEFAULT_SCAN_PAUSE;
+}
+export async function saveScanPause(v: number) {
+  await setMeta("scanPause", String(v));
+}

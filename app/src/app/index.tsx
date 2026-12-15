@@ -14,7 +14,7 @@ import { CardFixer, type PendingScan } from "../components/CardFixer";
 import { ScanHistory } from "../components/ScanHistory";
 import { GRIDS, splitPockets } from "../lib/binder";
 import { CONDITIONS, money, pickFinish, priceOf, type Condition } from "../lib/cards";
-import { askFeedback, bigPullFeedback, feedbackPrefs, loadFeedback, scanFeedback } from "../lib/feedback";
+import { askFeedback, bigPullFeedback, feedbackPrefs, loadScanPause, loadFeedback, scanFeedback } from "../lib/feedback";
 import { addToCollection, getMeta, listBinders, setMeta, getPrices, logScans, printsInFamily, recordOwnedPrices, removeFromCollection, type CardRecord, type PriceData } from "../lib/db";
 import { LiveScanGate } from "../lib/liveGate";
 import { readChecks, type Features, type GameKey } from "../lib/match";
@@ -91,7 +91,8 @@ export default function Scan() {
   const showRawRef = useRef(false);
   showRawRef.current = showRaw;
 
-  const gate = useRef(new LiveScanGate());
+  // Two matching reads at least 0.4 s apart: a frame caught mid-swap, with two cards in it, can't hold that long
+  const gate = useRef(new LiveScanGate({ steadyMs: 400, cooldownMs: 2500 }));
   const busy = useRef(false);
   const halted = useRef(false); // true while waiting for the user
   const unsure = useRef<{ key: string; since: number } | null>(null);
@@ -116,6 +117,7 @@ export default function Scan() {
       (async () => {
         loadFeedback().catch(() => {});
         loadSellThreshold().then(setSellAt).catch(() => {});
+        loadScanPause().then((sec) => gate.current.setCooldown(sec * 1000)).catch(() => {});
         loadJpNames().then(setJpReady).catch(() => {});
         // The binder scans are saved to, if it still exists
         const sb = await getMeta("scanBinder");
@@ -243,7 +245,7 @@ export default function Scan() {
           const card = [...pick.sameArt].sort((a, b) => (b.released ?? "").localeCompare(a.released ?? ""))[0];
           const exact = pick.sameArt.length === 1;
           setStatus({ text: `${card.name} · ${card.setAbbr}${exact ? "" : " (checking printing…)"}`, read: `${read} · art match` });
-          if (gate.current.push(`a:${card.pid}`, true, Date.now(), exact ? 1 : 2, top.norm)) {
+          if (gate.current.push(`a:${card.pid}`, true, Date.now(), 2, top.norm)) {
             await add(card, pick.ranked.map((m) => m.item), exact, features);
           }
           return;
@@ -274,7 +276,7 @@ export default function Scan() {
         const key = confident ? `p:${top.pid}` : `n:${top.norm}`;
         setStatus({ text: `${top.name}${confident ? "" : " (checking printing…)"}`, read });
         // Name and number both matched: one read is enough. Name only: wait for a second read.
-        if (gate.current.push(key, true, Date.now(), confident ? 1 : 2, top.norm)) {
+        if (gate.current.push(key, true, Date.now(), 2, top.norm)) {
           // Name-only matches are added as the newest printing, marked to check
           await add(top, best.map((b) => b.card), confident, features);
         }

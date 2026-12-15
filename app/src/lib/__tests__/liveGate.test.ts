@@ -50,3 +50,14 @@ describe("LiveScanGate", () => {
     expect(g.push(1, true, 2200)).toBe(true);
   });
 });
+
+test("a read must hold steady before it is added (no adds from a half-swapped frame)", () => {
+  const g = new LiveScanGate({ needed: 2, steadyMs: 400, cooldownMs: 2500 });
+  expect(g.push(1, true, 1000)).toBe(false);
+  expect(g.push(1, true, 1200)).toBe(false); // two reads, but only 0.2 s apart
+  expect(g.push(1, true, 1450)).toBe(true);
+  expect(g.push(2, true, 2000)).toBe(false); // cooldown
+  g.setCooldown(500);
+  expect(g.push(2, true, 4000)).toBe(false);
+  expect(g.push(2, true, 4500)).toBe(true);
+});
