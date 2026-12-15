@@ -1,6 +1,6 @@
 import { nameScore, normalize, numberKey } from "./text";
 
-export type GameKey = "mtg" | "pokemon" | "riftbound";
+export type GameKey = "mtg" | "pokemon" | "riftbound" | "pokemonjp";
 
 /** A line of recognized text with its vertical position (0 = top of photo, 1 = bottom). */
 export interface OcrLine {
@@ -50,6 +50,16 @@ const NOISE = new Set(
   ].map(normalize),
 );
 
+/**
+ * A printed set code: all capitals (FDN, OGN, MH3), or letters and digits in any
+ * case (Japanese Pokémon "sv8a", "m6a", "M7"). Plain lowercase words are rules text.
+ */
+export function isSetCode(tok: string): boolean {
+  if (!SET_TOKEN.test(tok.toUpperCase()) || !/[A-Za-z]/.test(tok)) return false;
+  if (/\d/.test(tok)) return tok.length >= 2 && /^[A-Za-z]/.test(tok);
+  return tok.length >= 3 && tok === tok.toUpperCase();
+}
+
 export function extractFeatures(lines: OcrLine[]): Features {
   const names: { n: string; w: number }[] = [];
   const numbers: Features["numbers"] = [];
@@ -67,7 +77,7 @@ export function extractFeatures(lines: OcrLine[]): Features {
     if (line.y > 0.6) {
       for (const tok of text.split(/[\s•·.|]+/)) {
         if (BARE_NUMBER.test(tok) && !text.includes("/")) numbers.push({ key: numberKey(tok) });
-        else if (SET_TOKEN.test(tok) && /[A-Z]/.test(tok) && tok.length >= 3) setCodes.push(tok);
+        else if (isSetCode(tok)) setCodes.push(tok.toUpperCase());
       }
     }
 
@@ -124,7 +134,10 @@ export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]
 
     // Alternate-art printings (numbers like 001a, R01c, 227*) lose ties to the regular card
     const variant = /\d[a-z*★]+$/i.test(card.number.split("/")[0].trim()) ? 0.01 : 0;
-    const score = name * 0.62 + num * 0.3 + set * 0.08 - variant;
+    let score = name * 0.62 + num * 0.3 + set * 0.08 - variant;
+    // Set code and collector number together name one printing, whatever the name reads as.
+    // This is how cards in other languages are found: the name is foreign, the code and number are not.
+    if (set && num) score = Math.max(score, 0.8 + name * 0.1 + (num - 0.8) * 0.25 - variant);
     out.push({ card, score, name, read });
   }
   return out.sort((a, b) => b.score - a.score || (b.card.released ?? "").localeCompare(a.card.released ?? ""));
@@ -156,12 +169,12 @@ export function isConfident(scored: Scored[]): boolean {
 }
 
 /** What to fetch from the card database for a set of features. */
-export function lookupKeys(f: Features): { numKeys: string[]; prefixes: string[] } {
+export function lookupKeys(f: Features): { numKeys: string[]; prefixes: string[]; setCodes: string[] } {
   const prefixes = new Set<string>();
   for (const n of f.names.slice(0, 3)) {
     if (n.length < 3) continue;
     prefixes.add(n); // the full name read: finds that card and its variants even in crowded prefixes
     prefixes.add(n.slice(0, 3)); // the first letters: survives a misread later in the name
   }
-  return { numKeys: [...new Set(f.numbers.map((x) => x.key))], prefixes: [...prefixes] };
+  return { numKeys: [...new Set(f.numbers.map((x) => x.key))], prefixes: [...prefixes], setCodes: f.setCodes };
 }

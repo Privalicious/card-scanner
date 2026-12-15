@@ -57,6 +57,13 @@ const MIGRATIONS = [
   );
   CREATE INDEX scan_log_at ON scan_log (at);
   `,
+  // Named binders; rules text, stats and legality per card (shared by reprints)
+  `
+  CREATE TABLE binders (name TEXT PRIMARY KEY, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+  INSERT OR IGNORE INTO binders (name) SELECT DISTINCT binder FROM collection WHERE binder IS NOT NULL AND binder <> '';
+  CREATE TABLE details (game TEXT NOT NULL, idx INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (game, idx));
+  CREATE TABLE card_details (pid INTEGER PRIMARY KEY, game TEXT NOT NULL, idx INTEGER NOT NULL);
+  `,
 ];
 
 async function open() {
@@ -105,7 +112,7 @@ const CARD_SELECT = `
  * so the scanner only runs it when the precise lookup didn't find a good name.
  */
 export async function findCandidates(
-  games: GameKey[], numKeys: string[], prefixes: string[], mode: "precise" | "loose" | "both" = "both",
+  games: GameKey[], numKeys: string[], prefixes: string[], mode: "precise" | "loose" | "both" = "both", setCodes: string[] = [],
 ): Promise<CardRecord[]> {
   if (!games.length || (!numKeys.length && !prefixes.length)) return [];
   const db = await getDb();
@@ -150,6 +157,11 @@ export async function findCandidates(
           clauses.push(`(c.norm >= ? AND c.norm < ? AND c.num_key IN (${numKeys.map(() => "?").join(",")}))`);
           params.push(...range(p), ...numKeys);
         }
+      }
+      // Set code + number: finds the printing even when the name is in another language
+      if (numKeys.length && setCodes.length) {
+        clauses.push(`(UPPER(s.abbr) IN (${setCodes.map(() => "?").join(",")}) AND c.num_key IN (${numKeys.map(() => "?").join(",")}))`);
+        params.push(...setCodes, ...numKeys);
       }
       if (clauses.length) {
         precise = await db.getAllAsync<CardRecord>(
@@ -442,4 +454,133 @@ export async function listScanLog(limit = 300): Promise<(ScanLogItem & CardRecor
      ORDER BY l.id DESC LIMIT ?`,
     limit,
   );
+}
+
+// ---- binders ----
+
+export interface Binder { name: string; cards: number; created_at: string }
+
+/** Your binders with how many cards each holds, oldest first. */
+export async function listBinders(): Promise<Binder[]> {
+  const db = await getDb();
+  return db.getAllAsync<Binder>(
+    `SELECT b.name, b.created_at, IFNULL(SUM(c.qty), 0) AS cards
+     FROM binders b LEFT JOIN collection c ON c.binder = b.name GROUP BY b.name ORDER BY b.created_at, b.name`,
+  );
+}
+
+export async function createBinder(name: string) {
+  const db = await getDb();
+  await db.runAsync("INSERT OR IGNORE INTO binders (name) VALUES (?)", name.trim());
+}
+
+export async function renameBinder(from: string, to: string) {
+  const db = await getDb();
+  const name = to.trim();
+  if (!name || name === from) return;
+  await db.withTransactionAsync(async () => {
+    await db.runAsync("INSERT OR IGNORE INTO binders (name, created_at) SELECT ?, created_at FROM binders WHERE name = ?", name, from);
+    await db.runAsync("UPDATE collection SET binder = ? WHERE binder = ?", name, from);
+    await db.runAsync("DELETE FROM binders WHERE name = ?", from);
+  });
+  await mergeDuplicateRows();
+}
+
+/** Deletes a binder; its cards stay in your collection, outside any binder. */
+export async function deleteBinder(name: string) {
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync("UPDATE collection SET binder = NULL WHERE binder = ?", name);
+    await db.runAsync("DELETE FROM binders WHERE name = ?", name);
+  });
+  await mergeDuplicateRows();
+}
+
+/** Moves `qty` copies of a collection row into another binder (null = no binder). */
+export async function moveToBinder(id: number, binder: string | null, qty?: number) {
+  const db = await getDb();
+  const row = await db.getFirstAsync<CollectionItem>("SELECT * FROM collection WHERE id = ?", id);
+  if (!row) return;
+  const n = Math.min(row.qty, qty ?? row.qty);
+  await db.withTransactionAsync(async () => {
+    if (n >= row.qty) await db.runAsync("UPDATE collection SET binder = ? WHERE id = ?", binder, id);
+    else {
+      await db.runAsync("UPDATE collection SET qty = qty - ? WHERE id = ?", n, id);
+      await db.runAsync(
+        "INSERT INTO collection (pid, game, finish, condition, qty, for_trade, for_sale, binder, added_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        row.pid, row.game, row.finish, row.condition, n, row.for_trade, row.for_sale, binder, row.added_at,
+      );
+    }
+  });
+  await mergeDuplicateRows();
+}
+
+/** Rows for the same card, finish, condition and binder become one (after moves and renames). */
+async function mergeDuplicateRows() {
+  const db = await getDb();
+  const dups = await db.getAllAsync<{ keep: number; total: number; trade: number; sale: number; k: string }>(
+    `SELECT MIN(id) AS keep, SUM(qty) AS total, MAX(for_trade) AS trade, MAX(for_sale) AS sale,
+            pid || '|' || finish || '|' || condition || '|' || IFNULL(binder, '') AS k
+     FROM collection GROUP BY k HAVING COUNT(*) > 1`,
+  );
+  if (!dups.length) return;
+  await db.withTransactionAsync(async () => {
+    for (const d of dups) {
+      await db.runAsync(
+        "DELETE FROM collection WHERE id <> ? AND pid || '|' || finish || '|' || condition || '|' || IFNULL(binder, '') = ?",
+        d.keep, d.k,
+      );
+      await db.runAsync("UPDATE collection SET qty = ?, for_trade = ?, for_sale = ? WHERE id = ?", d.total, d.trade, d.sale, d.keep);
+    }
+  });
+}
+
+// ---- card details (rules text, stats, legality) ----
+
+export interface CardDetails {
+  /** Labelled fields, e.g. ["Text", "Flying"] */
+  f: [string, string][];
+  /** Magic: legality per format, as [format, "legal" | "not legal" | "banned" | "restricted"] */
+  legal?: [string, string][];
+}
+export interface DetailsFile { formats?: string[]; entries: { f: [string, string][]; l?: string }[]; cards: [number, number][] }
+
+const LEGAL_WORDS: Record<string, string> = { l: "legal", n: "not legal", b: "banned", r: "restricted" };
+
+export async function replaceDetails(game: GameKey, file: DetailsFile) {
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync("DELETE FROM details WHERE game = ?", game);
+    await db.runAsync("DELETE FROM card_details WHERE game = ?", game);
+    for (let i = 0; i < file.entries.length; i += 200) {
+      const chunk = file.entries.slice(i, i + 200);
+      await db.runAsync(
+        `INSERT INTO details (game, idx, data) VALUES ${chunk.map(() => "(?,?,?)").join(",")}`,
+        chunk.flatMap((e, j) => [game, i + j, JSON.stringify(e)]),
+      );
+    }
+    for (let i = 0; i < file.cards.length; i += 300) {
+      const chunk = file.cards.slice(i, i + 300);
+      await db.runAsync(
+        `INSERT OR REPLACE INTO card_details (pid, game, idx) VALUES ${chunk.map(() => "(?,?,?)").join(",")}`,
+        chunk.flatMap(([pid, idx]) => [pid, game, idx]),
+      );
+    }
+  });
+  if (file.formats) await setMeta(`formats:${game}`, JSON.stringify(file.formats));
+}
+
+export async function getDetails(card: { pid: number; game: GameKey }): Promise<CardDetails | null> {
+  const db = await getDb();
+  const row = await db.getFirstAsync<{ data: string }>(
+    "SELECT d.data FROM card_details c JOIN details d ON d.game = c.game AND d.idx = c.idx WHERE c.pid = ?",
+    card.pid,
+  );
+  if (!row) return null;
+  const e = JSON.parse(row.data) as { f: [string, string][]; l?: string };
+  const formats = e.l ? (JSON.parse((await getMeta(`formats:${card.game}`)) ?? "[]") as string[]) : [];
+  return {
+    f: e.f,
+    legal: e.l ? formats.map((fmt, i) => [fmt, LEGAL_WORDS[e.l![i]] ?? "not legal"] as [string, string]) : undefined,
+  };
 }

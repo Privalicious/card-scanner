@@ -1,5 +1,5 @@
 import { ungzip } from "pako";
-import { getDb, getMeta, replacePrints, setMeta } from "./db";
+import { getDb, getMeta, replaceDetails, replacePrints, setMeta, type DetailsFile } from "./db";
 import type { GameKey } from "./match";
 import { catalogNorm, numberKey } from "./text";
 
@@ -10,14 +10,15 @@ export const GAME_LABELS: Record<GameKey, string> = {
   mtg: "Magic",
   pokemon: "Pokémon",
   riftbound: "Riftbound",
+  pokemonjp: "Pokémon JP",
 };
-export const ALL_GAMES: GameKey[] = ["mtg", "pokemon", "riftbound"];
+export const ALL_GAMES: GameKey[] = ["mtg", "pokemon", "riftbound", "pokemonjp"];
 
 interface FileInfo { file: string; bytes: number; sha: string }
 interface Manifest {
   generatedAt: string;
   pricesAsOf: string;
-  games: Record<GameKey, { name: string; cards: number; catalog: FileInfo; prices: FileInfo; prints?: FileInfo & { count: number } }>;
+  games: Record<GameKey, { name: string; cards: number; catalog: FileInfo; prices: FileInfo; prints?: FileInfo & { count: number }; details?: FileInfo }>;
 }
 
 export type Progress = (msg: string) => void;
@@ -78,6 +79,11 @@ export async function sync(onProgress: Progress = () => {}, force = false): Prom
         await replacePrints(file.prints);
         await setMeta(`prints:${game}`, info.prints.sha);
       }
+    }
+    if (info.details && (force || (await getMeta(`details:${game}`)) !== info.details.sha)) {
+      onProgress(`Downloading ${label} rules text…`);
+      await replaceDetails(game, await fetchGz<DetailsFile>(info.details.file));
+      await setMeta(`details:${game}`, info.details.sha);
     }
   }
   await setMeta("pricesAsOf", manifest.pricesAsOf);

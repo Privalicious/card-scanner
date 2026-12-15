@@ -42,10 +42,12 @@ export async function matchLines(lines: RawLine[], games: GameKey[]): Promise<Sc
   // One database lookup covering every reading direction
   const numKeys = new Set<string>();
   const prefixes = new Set<string>();
+  const setCodes = new Set<string>();
   for (const f of options) {
     const k = lookupKeys(f);
     k.numKeys.forEach((x) => numKeys.add(x));
     k.prefixes.forEach((x) => prefixes.add(x));
+    k.setCodes.forEach((x) => setCodes.add(x));
   }
 
   const pick = (candidates: CardRecord[]) => {
@@ -61,7 +63,7 @@ export async function matchLines(lines: RawLine[], games: GameKey[]): Promise<Sc
   };
 
   // Exact names and numbers first; only widen the search when that finds no clear name
-  const precise = await findCandidates(games, [...numKeys], [...prefixes], "precise");
+  const precise = await findCandidates(games, [...numKeys], [...prefixes], "precise", [...setCodes]);
   const first = pick(precise);
   if (first && (first.confident || first.nameConfident || first.best[0].name >= 0.95)) return first;
   const loose = await findCandidates(games, [], [...prefixes], "loose");

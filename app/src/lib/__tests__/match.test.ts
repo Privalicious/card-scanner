@@ -161,3 +161,40 @@ const haveCatalogs = games.every((g) => existsSync(`${CAT}/${g}.json.gz`));
     });
   }
 });
+
+describe("cards in other languages", () => {
+  it("finds a German Magic card by its set code and collector number", () => {
+    const f = extractFeatures([
+      { text: "Llanowarelfen", y: 0.05, h: 0.04 },
+      { text: "Kreatur — Elf, Druide", y: 0.57 },
+      { text: "0227 C", y: 0.94 },
+      { text: "FDN • DE", y: 0.96 },
+    ]);
+    const scored = scoreCandidates(f, [
+      card(10, "Llanowar Elves", "0227", "FDN", "mtg"),
+      card(11, "Llanowar Elves", "0262", "DMU", "mtg"),
+      card(12, "Llanowar Wastes", "0227", "BRO", "mtg"),
+    ]);
+    expect(scored[0].card.pid).toBe(10);
+    expect(isConfident(scored)).toBe(true);
+  });
+
+  it("reads a Japanese Pokémon set code and number even with no name read", () => {
+    const f = extractFeatures([
+      { text: "60 HP", y: 0.06 },
+      { text: "m6a 037/128", y: 0.95 },
+    ]);
+    expect(f.setCodes).toContain("M6A");
+    const scored = scoreCandidates(f, [
+      card(20, "Pikachu", "037/128", "m6a", "pokemonjp"),
+      card(21, "Eevee", "037/128", "m5", "pokemonjp"),
+    ]);
+    expect(scored[0].card.pid).toBe(20);
+    expect(isConfident(scored)).toBe(true);
+  });
+
+  it("does not treat ordinary words in rules text as set codes", () => {
+    const f = extractFeatures([{ text: "Draw one card and war ends", y: 0.8 }]);
+    expect(f.setCodes).toEqual([]);
+  });
+});

@@ -23,6 +23,8 @@ export const GAMES = {
   mtg: { categoryId: 1, name: "Magic: The Gathering" },
   pokemon: { categoryId: 3, name: "Pokémon" },
   riftbound: { categoryId: 89, name: "Riftbound" },
+  // Japanese printings; TCGplayer lists them with English names and the card's own set number
+  pokemonjp: { categoryId: 85, name: "Pokémon (Japan)" },
 } as const;
 export type GameKey = keyof typeof GAMES;
 
@@ -164,6 +166,79 @@ export function toPriceEntries(prices: TcgPrice[], keep: Set<number>): Record<st
   return out;
 }
 
+// ---- card details (rules text, stats, legality) ----
+
+/** One card's details: labelled fields, and for Magic a legality letter per format in DETAIL_FORMATS. */
+export interface Detail { f: [string, string][]; l?: string }
+export interface Details { game: GameKey; generatedAt: string; formats?: string[]; entries: Detail[]; cards: [number, number][] }
+
+/** Magic formats shown on the card page, in this order. */
+export const DETAIL_FORMATS = ["standard", "pioneer", "modern", "legacy", "vintage", "commander", "pauper"];
+const LEGAL_CODES: Record<string, string> = { legal: "l", not_legal: "n", banned: "b", restricted: "r" };
+
+// TCGplayer fields that are already shown elsewhere or are not about play
+const SKIP_FIELDS = new Set(["Rarity", "Number", "Flavor Text", "FlavorText", "UPC", "Card Number", "Release Date"]);
+const FIELD_LABELS: Record<string, string> = { RetreatCost: "Retreat Cost", CardType: "Card Type", CardText: "Card Text" };
+
+/** Strips TCGplayer's HTML (line breaks, bold) from a field value. */
+export function cleanText(v: string): string {
+  return v
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&eacute;/g, "é").replace(/&nbsp;/g, " ")
+    .replace(/[ \t]*\n[ \t]*/g, "\n")
+    .trim();
+}
+
+/** Details of a Pokémon or Riftbound card from TCGplayer's extended data. */
+export function detailFromProduct(p: TcgProduct): Detail | null {
+  const f: [string, string][] = [];
+  for (const e of p.extendedData) {
+    if (SKIP_FIELDS.has(e.name) || !e.value) continue;
+    const v = cleanText(e.value);
+    if (v) f.push([FIELD_LABELS[e.name] ?? e.name, v]);
+  }
+  return f.length ? { f } : null;
+}
+
+interface ScryFace { name?: string; mana_cost?: string; type_line?: string; oracle_text?: string; power?: string; toughness?: string; loyalty?: string; defense?: string }
+
+/** Details of a Magic card from Scryfall: cost, type, rules text, stats per face, and legality. */
+export function mtgDetail(c: ScryFace & { card_faces?: ScryFace[]; legalities?: Record<string, string> }): Detail {
+  const faces = c.card_faces?.length ? c.card_faces : [c];
+  const f: [string, string][] = [];
+  for (const face of faces) {
+    if (faces.length > 1 && face.name) f.push(["Face", face.name]);
+    if (face.mana_cost) f.push(["Mana cost", face.mana_cost]);
+    if (face.type_line) f.push(["Type", face.type_line]);
+    if (face.oracle_text) f.push(["Text", face.oracle_text]);
+    if (face.power != null && face.toughness != null) f.push(["Power/Toughness", `${face.power}/${face.toughness}`]);
+    if (face.loyalty) f.push(["Loyalty", face.loyalty]);
+    if (face.defense) f.push(["Defense", face.defense]);
+  }
+  const l = DETAIL_FORMATS.map((fmt) => LEGAL_CODES[c.legalities?.[fmt] ?? ""] ?? "n").join("");
+  return { f, l };
+}
+
+/** Packs details, sharing one entry between cards with identical details (reprints). */
+export function packDetails(game: GameKey, generatedAt: string, byPid: Map<number, Detail>): Details {
+  const entries: Detail[] = [];
+  const index = new Map<string, number>();
+  const cards: [number, number][] = [];
+  for (const [pid, d] of byPid) {
+    const key = JSON.stringify(d);
+    let i = index.get(key);
+    if (i == null) {
+      i = entries.length;
+      entries.push(d);
+      index.set(key, i);
+    }
+    cards.push([pid, i]);
+  }
+  return { game, generatedAt, ...(game === "mtg" ? { formats: DETAIL_FORMATS } : {}), entries, cards };
+}
+
 // ---- scryfall ----
 
 export interface MtgInfo { colors: string; type: string }
@@ -180,6 +255,9 @@ export function mtgInfo(c: { colors?: string[]; type_line?: string; layout?: str
 }
 
 export const mtgInfoById = new Map<number, MtgInfo>();
+/** Rules text and legality, shared by reprints: tcgplayer id -> oracle id -> detail */
+export const mtgOracleById = new Map<number, string>();
+export const mtgDetailByOracle = new Map<string, Detail>();
 /** Scryfall's collector number, for old cards TCGplayer lists without one. */
 export const mtgNumberById = new Map<number, string>();
 
@@ -199,11 +277,14 @@ async function loadScryfallMap(): Promise<Map<number, string>> {
     if (!line.trim()) continue;
     const c = JSON.parse(line);
     const info = mtgInfo(c);
+    const oracle: string | undefined = c.oracle_id ?? c.card_faces?.[0]?.oracle_id;
+    if (oracle && !mtgDetailByOracle.has(oracle)) mtgDetailByOracle.set(oracle, mtgDetail(c));
     for (const tid of [c.tcgplayer_id, c.tcgplayer_etched_id]) {
       if (!tid) continue;
       map.set(tid, c.id);
       mtgInfoById.set(tid, info);
       if (c.collector_number) mtgNumberById.set(tid, String(c.collector_number));
+      if (oracle) mtgOracleById.set(tid, oracle);
     }
   }
   log(`scryfall: ${map.size} tcgplayer ids mapped`);
@@ -359,6 +440,7 @@ async function buildGame(game: GameKey, opts: { maxGroups?: number; scryfall?: M
   const sets: SetRow[] = [];
   const cards: CardRow[] = [];
   const prices: Record<string, PriceEntry> = {};
+  const details = new Map<number, Detail>();
   for (const { g, products, prices: pr } of perGroup) {
     const singles = products.filter(isSingle);
     if (!singles.length) continue;
@@ -367,11 +449,14 @@ async function buildGame(game: GameKey, opts: { maxGroups?: number; scryfall?: M
     for (const p of singles) {
       cards.push(toCardRow(p, opts.scryfall));
       ids.add(p.productId);
+      const oracle = mtgOracleById.get(p.productId);
+      const d = game === "mtg" ? (oracle ? mtgDetailByOracle.get(oracle) : undefined) : detailFromProduct(p);
+      if (d) details.set(p.productId, d);
     }
     Object.assign(prices, toPriceEntries(pr, ids));
   }
   log(`${game}: ${cards.length} cards, ${Object.keys(prices).length} priced`);
-  return { sets, cards, prices };
+  return { sets, cards, prices, details };
 }
 
 async function main() {
@@ -392,7 +477,7 @@ async function main() {
 
   const manifest: Record<string, unknown> = { generatedAt, pricesAsOf, source: "tcgcsv.com (TCGplayer)", games: {} };
   for (const game of games) {
-    const { sets, cards, prices } = await buildGame(game, { maxGroups, scryfall: game === "mtg" ? scryfall : undefined });
+    const { sets, cards, prices, details } = await buildGame(game, { maxGroups, scryfall: game === "mtg" ? scryfall : undefined });
     if (game === "riftbound") {
       const images = await loadRiftboundImages();
       for (const c of cards) c[5] = riftImageFor(c[0], c[1], images);
@@ -414,6 +499,12 @@ async function main() {
       catalog: { file: `${game}-catalog.json.gz`, bytes: catGz.length, sha: sha(catGz) },
       prices: { file: `${game}-prices.json.gz`, bytes: priceGz.length, sha: sha(priceGz) },
     };
+    if (details.size) {
+      const buf = gzipSync(JSON.stringify(packDetails(game, generatedAt, details)), { level: 9 });
+      await writeFile(join(outDir, `${game}-details.json.gz`), buf);
+      entry.details = { file: `${game}-details.json.gz`, bytes: buf.length, sha: sha(buf) };
+      log(`${game}: details for ${details.size} cards, ${(buf.length / 1024).toFixed(0)} KB`);
+    }
     const printCards = cards.filter((c) => needsPrint(game, c[1]));
     if (printCards.length) {
       const prints = await buildPrints(printCards.map((c) => c[0]));
