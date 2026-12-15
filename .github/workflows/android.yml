@@ -100,3 +100,50 @@ jobs:
               --title "Card Scanner preview" --notes "Test build from an open pull request."
           gh release edit app-preview --notes "Test build ${{ github.run_number }} from PR #${{ github.event.pull_request.number }} (${GITHUB_SHA::7}). Download card-scanner.apk on your Android phone and open it to install."
           gh release upload app-preview /tmp/card-scanner.apk --clobber
+
+  # Installs the APK on an Android emulator, opens it and checks it is still
+  # running a little later. The log is printed so startup crashes are visible.
+  smoke-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: card-scanner-apk
+          path: apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Launch on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
+          script: |
+            adb install -r apk/card-scanner.apk
+            adb logcat -c
+            adb shell pm grant com.privalicious.cardscanner android.permission.CAMERA || true
+            adb shell monkey -p com.privalicious.cardscanner -c android.intent.category.LAUNCHER 1
+            sleep 25
+            adb shell pidof com.privalicious.cardscanner > /tmp/pid.txt || true
+            adb logcat -d > /tmp/logcat.txt || true
+            adb exec-out screencap -p > /tmp/screen.png || true
+            echo "---- crash / error lines ----"
+            grep -E "FATAL|AndroidRuntime|ReactNativeJS|E ReactNative|libc  |DEBUG   :|Abort message|JSApplicationIllegal|SoLoader|UnsatisfiedLink|nitro|Nitro" /tmp/logcat.txt | head -200 || true
+            echo "---- app process ----"
+            cat /tmp/pid.txt
+            test -s /tmp/pid.txt
+      - name: Keep emulator log and screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-log
+          path: |
+            /tmp/logcat.txt
+            /tmp/screen.png
