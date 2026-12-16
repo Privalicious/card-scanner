@@ -16,8 +16,9 @@ import { GRIDS, splitPage, type PageGuide } from "../lib/binder";
 import { familyRefs } from "../lib/artRefs";
 import { CONDITIONS, money, pickFinish, priceOf, type Condition } from "../lib/cards";
 import { askFeedback, bigPullFeedback, feedbackPrefs, loadScanPause, loadFeedback, scanFeedback } from "../lib/feedback";
-import { addToCollection, getMeta, listBinders, setMeta, getPrices, logScans, printsInFamily, recordOwnedPrices, removeFromCollection, type CardRecord, type PriceData } from "../lib/db";
+import { addScanReport, addToCollection, getMeta, listBinders, setMeta, getPrices, logScans, printsInFamily, recordOwnedPrices, removeFromCollection, type CardRecord, type PriceData } from "../lib/db";
 import { LiveScanGate } from "../lib/liveGate";
+import { cardRef, compactLines, type ScanContext, type ScanReport } from "../lib/scanReport";
 import { readChecks, type Features, type GameKey } from "../lib/match";
 import { artMargin, cameraFingerprints, MIN_MARGIN, needsPrint, normalizeFp, pickPrint, sampleThumbs, frameLuma, lowLightNext, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
 import { matchLines, matchText, rawLines } from "../lib/scanner";
@@ -106,6 +107,12 @@ export default function Scan() {
   const guideRect = useRef<GuideRect | null>(null);
   const rootRef = useRef<ComponentRef<typeof View>>(null);
   const cameraRef = useRef<CameraRef>(null);
+  // What the scanner read for the card it's adding now (see lib/scanReport.ts)
+  const scanCtx = useRef<ScanContext | null>(null);
+  const pageCtx = useRef<{ ctx: ScanContext; first: (CardRecord | null)[] } | null>(null);
+  const report = (r: Omit<ScanReport, "v" | "at">) => {
+    addScanReport({ v: 1, at: new Date().toISOString(), ...r }).catch(() => {});
+  };
   // Tap to focus: where the last tap landed (shows a ring there for a moment)
   const [focusRing, setFocusRing] = useState<{ x: number; y: number; key: number } | null>(null);
   const tapStart = useRef<{ x: number; y: number; t: number } | null>(null);
@@ -183,7 +190,7 @@ export default function Scan() {
   }, []);
 
   const add = useCallback(async (card: CardRecord, alternatives: CardRecord[], confident: boolean, features?: Features) => {
-    const p = await toPending(card, alternatives, confident);
+    const p = { ...(await toPending(card, alternatives, confident)), ctx: scanCtx.current };
     setPending((xs) => [p, ...xs]);
     logScans([{ pid: card.pid, game: card.game, finish: p.finish, condition: p.condition }]).catch(() => {});
     scanFeedback(confident ? "sure" : "check");
@@ -284,6 +291,10 @@ export default function Scan() {
       }
       const { best, confident, nameConfident, features } = result;
       const top = best[0].card;
+      scanCtx.current = {
+        mode: "live", frameW, frameH, orientation, guide: guideRect.current ? { ...guideRect.current } : null,
+        games: [...settings.current.active], pattern: settings.current.pattern || undefined, lines: compactLines(rawLines(text)),
+      };
       const read = describeRead(features);
 
       // Runes share their text across printings: the art decides, whether or not the number was read.
@@ -415,6 +426,7 @@ export default function Scan() {
     if (!review) return;
     const { options, features } = review;
     setReview(null);
+    report({ kind: "picked", guessed: cardRef(options[0]), correct: cardRef(card), options: options.slice(0, 6).map(cardRef).filter((c) => !!c), ctx: scanCtx.current });
     await add(card, options, true, features);
     // Cooldown and duplicate hold apply to hand-picked cards too
     gate.current.markAdded(card.norm);
@@ -463,7 +475,8 @@ export default function Scan() {
       const file = await photoOutput.capturePhotoToFile({ flashMode: "off" }, {});
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       const text = await PhotoRecognizer({ uri: file.filePath });
-      const cells = splitPage(rawLines(text), grid, file.width, file.height, pageRect.current);
+      const lines = rawLines(text);
+      const cells = splitPage(lines, grid, file.width, file.height, pageRect.current);
       const results = await Promise.all(cells.map((c) => (c.length ? matchLines(c, settings.current.active, { pattern: settings.current.pattern || undefined }) : Promise.resolve(null))));
       const ps: Pocket[] = results.map((r) => {
         if (!r) return { options: [], chosen: -1, confident: false };
@@ -471,6 +484,13 @@ export default function Scan() {
         const good = r.confident || r.nameConfident;
         return { options, chosen: good ? 0 : options.length ? 0 : -1, confident: r.confident };
       });
+      pageCtx.current = {
+        ctx: {
+          mode: "binder", frameW: file.width, frameH: file.height, orientation: "", guide: pageRect.current ? { ...pageRect.current } : null,
+          games: [...settings.current.active], pattern: settings.current.pattern || undefined, grid: grid.label, lines: compactLines(lines),
+        },
+        first: ps.map((p) => (p.chosen >= 0 ? p.options[p.chosen] ?? null : null)),
+      };
       setPocketPrices(await getPrices(ps.flatMap((p) => p.options.map((c) => c.pid))));
       setPockets(ps);
       setStatus(null);
@@ -483,6 +503,14 @@ export default function Scan() {
 
   const addPockets = async () => {
     if (!pockets) return;
+    const page = pageCtx.current;
+    if (page) {
+      const finals = pockets.map((p) => (p.chosen >= 0 ? p.options[p.chosen] ?? null : null));
+      if (finals.some((c, i) => c?.pid !== page.first[i]?.pid)) {
+        report({ kind: "page", pockets: finals.map((c, i) => ({ guessed: cardRef(page.first[i]), correct: cardRef(c) })), ctx: page.ctx });
+      }
+      pageCtx.current = null;
+    }
     const chosen = pockets.filter((p) => p.chosen >= 0 && p.options[p.chosen]);
     const scans = await Promise.all(chosen.map((p) => toPending(p.options[p.chosen], p.options, p.confident)));
     setPending((xs) => [...scans, ...xs]);
@@ -718,11 +746,15 @@ export default function Scan() {
           scan={fixing}
           onClose={() => setFixing(null)}
           onChange={(p) => {
+            if (p.card.pid !== fixing.card.pid) {
+              report({ kind: "fixed", guessed: cardRef(fixing.card), correct: cardRef(p.card), options: fixing.alternatives.slice(0, 6).map(cardRef).filter((c) => !!c), ctx: fixing.ctx ?? null });
+            }
             setPending((xs) => xs.map((x) => (x.key === p.key ? p : x)));
             setFixing(null);
           }}
           onRemove={() => {
             const removed = fixing;
+            report({ kind: "removed", guessed: cardRef(removed.card), options: removed.alternatives.slice(0, 6).map(cardRef).filter((c) => !!c), ctx: removed.ctx ?? null });
             setPending((xs) => xs.filter((x) => x.key !== removed.key));
             gate.current.reset();
             setFixing(null);

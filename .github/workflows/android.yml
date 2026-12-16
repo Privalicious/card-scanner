@@ -74,6 +74,9 @@ jobs:
           grep -n "splits" app/build.gradle
       - name: Build release APK
         working-directory: app/android
+        env:
+          # Which build made a scan report (Settings > Scan reports)
+          EXPO_PUBLIC_BUILD: ${{ github.sha }}
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
 
       # Without these secrets the APK is signed with React Native's standard

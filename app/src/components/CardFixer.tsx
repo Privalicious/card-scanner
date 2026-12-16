@@ -1,3 +1,4 @@
+import type { ScanContext } from "../lib/scanReport";
 import { useEffect, useState } from "react";
 import { CardImage } from "./CardImage";
 import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
@@ -13,6 +14,8 @@ export interface PendingScan {
   finish: string;
   condition: Condition;
   prices?: PriceData;
+  /** What the scanner read for this card, kept for a scan report if the card is corrected */
+  ctx?: ScanContext | null;
 }
 
 /** Sheet for checking a scan: pick another printing, search by name, set finish and condition. */

@@ -68,6 +68,10 @@ const MIGRATIONS = [
   `
   ALTER TABLE collection ADD COLUMN paid REAL;
   `,
+  // What the scanner read when a scan was corrected, exported to improve recognition
+  `
+  CREATE TABLE scan_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT (datetime('now')), data TEXT NOT NULL);
+  `,
 ];
 
 async function open() {
@@ -613,4 +617,27 @@ export async function storedCounts(): Promise<Record<string, { cards: number; se
     "SELECT game, COUNT(*) AS cards, COUNT(DISTINCT set_id) AS sets FROM cards GROUP BY game",
   );
   return Object.fromEntries(rows.map((r) => [r.game, { cards: r.cards, sets: r.sets }]));
+}
+
+/** Saves one scan report (see lib/scanReport.ts); keeps the newest 500. */
+export async function addScanReport(data: unknown): Promise<void> {
+  const db = await getDb();
+  await db.runAsync("INSERT INTO scan_reports (data) VALUES (?)", JSON.stringify(data));
+  await db.runAsync("DELETE FROM scan_reports WHERE id <= (SELECT MAX(id) FROM scan_reports) - 500");
+}
+
+export async function countScanReports(): Promise<number> {
+  const db = await getDb();
+  return (await db.getFirstAsync<{ n: number }>("SELECT COUNT(*) AS n FROM scan_reports"))?.n ?? 0;
+}
+
+export async function listScanReports(): Promise<{ at: string; data: unknown }[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ at: string; data: string }>("SELECT at, data FROM scan_reports ORDER BY id");
+  return rows.map((r) => ({ at: r.at, data: JSON.parse(r.data) }));
+}
+
+export async function clearScanReports(): Promise<void> {
+  const db = await getDb();
+  await db.runAsync("DELETE FROM scan_reports");
 }

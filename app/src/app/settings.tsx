@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { DEFAULT_FEEDBACK, DEFAULT_SCAN_PAUSE, loadFeedback, loadScanPause, saveScanPause, SCAN_PAUSES, saveFeedback, scanFeedback, type FeedbackPrefs } from "../lib/feedback";
-import { storedCounts } from "../lib/db";
+import { clearScanReports, countScanReports, listScanReports, storedCounts } from "../lib/db";
+import { reportFile } from "../lib/scanReport";
+import { useFocusEffect } from "expo-router";
 import { DEFAULT_SELL_THRESHOLD, loadSellThreshold, saveSellThreshold, SELL_THRESHOLDS } from "../lib/sell";
 import type { GameKey } from "../lib/match";
 import { ALL_GAMES, enabledGames, GAME_LABELS, lastSync, setEnabledGames, sync } from "../lib/sync";
@@ -53,6 +55,29 @@ export default function Settings() {
       setBusy(false);
       refreshInfo();
     }
+  };
+
+  // Scan reports: what the scanner read whenever a scan was corrected, to send in and turn into fixes
+  const [reports, setReports] = useState(0);
+  const [reportMsg, setReportMsg] = useState("");
+  useFocusEffect(useCallback(() => { countScanReports().then(setReports).catch(() => {}); }, []));
+  const exportReports = async () => {
+    try {
+      const file = new File(Paths.cache, `scan-reports-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.json`);
+      if (file.exists) file.delete();
+      file.create();
+      file.write(JSON.stringify(reportFile(await listScanReports(), process.env.EXPO_PUBLIC_BUILD ?? "dev")));
+      await Sharing.shareAsync(file.uri, { mimeType: "application/json", dialogTitle: "Share scan reports" });
+      setReportMsg("Shared. Upload the file in the chat and the misses become fixes and tests.");
+    } catch (e) {
+      setReportMsg(`Export failed: ${(e as Error).message}`);
+    }
+  };
+  const clearReports = () => {
+    Alert.alert("Clear scan reports?", "Do this after you've sent them in, so the next file only has new misses.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Clear", style: "destructive", onPress: async () => { await clearScanReports(); setReports(0); setReportMsg("Cleared."); } },
+    ]);
   };
 
   const { setLook } = useLook();
@@ -180,6 +205,21 @@ export default function Settings() {
         </Pressable>
       </View>
       {!!backupMsg && <Text style={[s.dim, { marginTop: 6 }]}>{backupMsg}</Text>}
+
+      <Text style={[s.h, { marginTop: 20 }]}>Scan reports</Text>
+      <Text style={s.dim}>
+        Each time you fix, remove or pick a scanned card, or change a pocket on a binder page, the app saves the text it
+        read and where it was on screen. {reports} saved so far.
+      </Text>
+      <View style={s.row}>
+        <Pressable onPress={exportReports} disabled={!reports} style={[s.chip, s.chipOn, !reports && { opacity: 0.5 }]} accessibilityLabel="Export scan reports">
+          <Text style={s.chipText}>Export scan reports</Text>
+        </Pressable>
+        <Pressable onPress={clearReports} disabled={!reports} style={[s.chip, !reports && { opacity: 0.5 }]} accessibilityLabel="Clear scan reports">
+          <Text style={s.chipText}>Clear</Text>
+        </Pressable>
+      </View>
+      {!!reportMsg && <Text style={[s.dim, { marginTop: 6 }]}>{reportMsg}</Text>}
 
       <Text style={[s.dim, { marginTop: 24 }]}>
         With Pokémon JP on, the scanner reads Japanese card names (names from TCGdex, matched to TCGplayer's English
