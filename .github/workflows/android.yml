@@ -1,0 +1,199 @@
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", ".github/workflows/android.yml"]
+  pull_request:
+    paths: ["app/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-app
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app
+    env:
+      APP_BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - name: Matcher tests (with real catalogs)
+        run: |
+          mkdir -p /tmp/cat
+          for g in mtg pokemon riftbound; do
+            curl -sfL -o /tmp/cat/$g.json.gz \
+              https://github.com/${{ github.repository }}/releases/download/data-latest/$g-catalog.json.gz || true
+          done
+          npx jest
+
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --no-install
+      # One APK per processor type keeps the phone download small (arm64 covers
+      # almost every Android phone; x86_64 is only for the emulator test).
+      - name: Split APKs by processor type
+        working-directory: app/android
+        run: |
+          python3 - <<'PY'
+          p = "app/build.gradle"
+          s = open(p).read()
+          split = """
+              splits {
+                  abi {
+                      enable true
+                      reset()
+                      include "arm64-v8a", "x86_64"
+                      universalApk false
+                  }
+              }
+          """
+          s = s.replace("\nandroid {\n", "\nandroid {\n" + split, 1)
+          open(p, "w").write(s)
+          PY
+          grep -n "splits" app/build.gradle
+      - name: Build release APK
+        working-directory: app/android
+        env:
+          # Which build made a scan report (Settings > Scan reports)
+          EXPO_PUBLIC_BUILD: ${{ github.sha }}
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
+
+      # Without these secrets the APK is signed with React Native's standard
+      # debug key, which is the same on every build, so updates still install.
+      - name: Sign with release key (if configured)
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          OUT=android/app/build/outputs/apk/release
+          ls -la $OUT
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > /tmp/release.jks
+            BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+            for APK in $OUT/*.apk; do
+              $BT/apksigner sign --ks /tmp/release.jks --ks-pass env:KS_PW --out /tmp/signed.apk "$APK"
+              mv /tmp/signed.apk "$APK"
+            done
+            rm /tmp/release.jks
+          fi
+          cp $OUT/app-arm64-v8a-release.apk /tmp/card-scanner.apk
+          cp $OUT/app-x86_64-release.apk /tmp/card-scanner-emulator.apk
+
+      - name: Keep APK on the run (for testing a pull request)
+        uses: actions/upload-artifact@v4
+        with:
+          name: card-scanner-apk
+          path: |
+            /tmp/card-scanner.apk
+            /tmp/card-scanner-emulator.apk
+
+      - name: Publish APK
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view app-latest >/dev/null 2>&1 || \
+            gh release create app-latest --title "Card Scanner for Android" --latest \
+              --notes "Download card-scanner.apk on your Android phone and open it to install."
+          gh release edit app-latest --notes "Build ${{ github.run_number }} from ${GITHUB_SHA::7}. Download card-scanner.apk on your Android phone and open it to install."
+          gh release upload app-latest /tmp/card-scanner.apk --clobber
+
+      # Pull request builds go to a separate pre-release so they can be
+      # installed from a phone without opening the Actions page.
+      - name: Publish preview APK
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view app-preview >/dev/null 2>&1 || \
+            gh release create app-preview --prerelease --latest=false --target "${{ github.head_ref }}" \
+              --title "Card Scanner preview" --notes "Test build from an open pull request."
+          gh release edit app-preview --notes "Test build ${{ github.run_number }} from PR #${{ github.event.pull_request.number }} (${GITHUB_SHA::7}). Download card-scanner.apk on your Android phone and open it to install."
+          gh release upload app-preview /tmp/card-scanner.apk --clobber
+
+  # Installs the APK on an Android emulator, opens it and checks it is still
+  # running a little later. The log is printed so startup crashes are visible.
+  smoke-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: card-scanner-apk
+          path: apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Launch on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back emulated
+          script: |
+            adb install -r apk/card-scanner-emulator.apk
+            adb logcat -c
+            adb shell pm grant com.privalicious.cardscanner android.permission.CAMERA || true
+            adb shell monkey -p com.privalicious.cardscanner -c android.intent.category.LAUNCHER 1
+            sleep 25
+            adb shell pidof com.privalicious.cardscanner > /tmp/pid.txt || true
+            adb logcat -d > /tmp/logcat.txt || true
+            adb exec-out screencap -p > /tmp/screen.png || true
+            echo "---- crash / error lines ----"
+            grep -E "FATAL|AndroidRuntime|ReactNativeJS|E ReactNative|libc  |DEBUG   :|Abort message|JSApplicationIllegal|SoLoader|UnsatisfiedLink|nitro|Nitro" /tmp/logcat.txt | head -200 || true
+            echo "---- app process ----"
+            cat /tmp/pid.txt
+            test -s /tmp/pid.txt
+            adb shell am force-stop com.privalicious.cardscanner
+            python3 app/e2e/walkthrough.py /tmp/screens
+      - name: Keep emulator log and screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-log
+          path: |
+            /tmp/logcat.txt
+            /tmp/screen.png
+            /tmp/screens
+      - name: Publish walkthrough screenshots
+        if: always() && github.event_name == 'pull_request'
+        # A GitHub upload hiccup (HTTP 502) must not fail a walkthrough that passed
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Screens from the emulator walkthrough, viewable without downloading an artifact zip
+          [ -d /tmp/screens ] || exit 0
+          gh release view ci-screens >/dev/null 2>&1 || \
+            gh release create ci-screens --prerelease --latest=false --title "Emulator walkthrough screenshots" \
+              --notes "Screenshots from the latest pull request's emulator walkthrough."
+          gh release view ci-screens --json assets --jq '.assets[].name' | while read -r a; do gh release delete-asset ci-screens "$a" -y; done
+          gh release upload ci-screens /tmp/screens/* --clobber

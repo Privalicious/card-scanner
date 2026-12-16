@@ -1,0 +1,33 @@
+name: Share page
+
+# Publishes share/ (the page that shows a shared trade or want list) to the gh-pages branch,
+# which GitHub Pages serves at https://privalicious.github.io/card-scanner/
+on:
+  push:
+    paths: ["share/**", ".github/workflows/share-page.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: share-page
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Push share/ to gh-pages
+        run: |
+          cp -r share /tmp/site
+          touch /tmp/site/.nojekyll
+          cd /tmp/site
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Share page from ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages

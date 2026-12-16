@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: data
@@ -28,9 +28,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci
       - run: npm test
       - name: Build catalog and prices
         run: node src/build.ts --out out
+      - name: Weekly price history for the card page chart
+        # First run backfills 26 weeks from tcgcsv's archives (needs 7z, preinstalled on ubuntu runners)
+        continue-on-error: true
+        run: node src/history.ts --out out --weeks 26
       - name: Publish latest data
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,7 +44,8 @@ jobs:
           gh release view data-latest >/dev/null 2>&1 || \
             gh release create data-latest --title "Latest card data" \
               --notes "Rebuilt daily from TCGplayer prices via tcgcsv.com. Read manifest.json first." --latest=false
-          gh release upload data-latest out/* --clobber
+          # GitHub's upload API sometimes answers 502; try a few times
+          ok=0; for i in 1 2 3 4; do if gh release upload data-latest out/* --clobber; then ok=1; break; fi; sleep $((i * 15)); done; [ $ok = 1 ]
       - name: Keep a dated copy of prices for history
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,4 +59,4 @@ jobs:
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --title "Daily prices $(date -u +%Y-%m)" \
               --notes "One file per game per day: YYYY-MM-DD-<game>-prices.json.gz" --latest=false
-          gh release upload "$tag" dated/* --clobber
+          ok=0; for i in 1 2 3 4; do if gh release upload "$tag" dated/* --clobber; then ok=1; break; fi; sleep $((i * 15)); done; [ $ok = 1 ]
