@@ -18,7 +18,12 @@ export function rawLines(result: Text): RawLine[] {
     .flatMap((b) => b.lines)
     .filter((l) => l.lineFrame && l.lineText)
     .map((l) => ({
-      text: l.lineText, x: l.lineFrame.x, y: l.lineFrame.y, width: l.lineFrame.width, height: l.lineFrame.height,
+      // The plugin's frame x/y are not the box's corner (its Android code mixes up the maths),
+      // so the box is rebuilt from its centre and size, which are reported straight from ML Kit.
+      text: l.lineText,
+      x: l.lineFrame.boundingCenterX - l.lineFrame.width / 2,
+      y: l.lineFrame.boundingCenterY - l.lineFrame.height / 2,
+      width: l.lineFrame.width, height: l.lineFrame.height,
       ...(l.lineCornerPoints && l.lineCornerPoints.length === 4 ? { corners: l.lineCornerPoints } : {}),
     }));
 }
