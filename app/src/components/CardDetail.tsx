@@ -1,7 +1,7 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import * as Haptics from "expo-haptics";
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CONDITIONS, finishesFor, money, pickFinish, priceOf, rarityLabel, tcgplayerUrl, type Condition } from "../lib/cards";
 import {
@@ -106,28 +106,38 @@ function Printings({ list, prices, current, onPick }: {
   current: number;
   onPick: (c: CardRecord) => void;
 }) {
-  const ref = useRef<FlatList<CardRecord>>(null);
-  const start = Math.max(0, list.findIndex((c) => c.pid === current));
+  // A plain sideways ScrollView (a nested horizontal FlatList stacked its cells vertically on the phone);
+  // pictures are added 24 at a time as you scroll, so a card with 100+ printings stays light.
+  const ref = useRef<ScrollViewInstance>(null);
+  const at = Math.max(0, list.findIndex((c) => c.pid === current));
+  const [count, setCount] = useState(Math.max(24, at + 8));
+  const jumped = useRef(false);
   return (
     <View style={{ gap: 6 }}>
       <Text style={s.h}>Printings ({list.length})</Text>
-      <FlatList
+      <ScrollView
         ref={ref}
-        data={list}
         horizontal
         nestedScrollEnabled
         showsHorizontalScrollIndicator={false}
-        keyExtractor={(c) => String(c.pid)}
-        initialScrollIndex={start > 2 ? start - 1 : 0}
-        getItemLayout={(_, i) => ({ length: PRINT_W + 10, offset: (PRINT_W + 10) * i, index: i })}
-        initialNumToRender={6}
-        windowSize={5}
-        contentContainerStyle={{ gap: 10 }}
-        renderItem={({ item }) => {
+        style={{ flexGrow: 0 }}
+        contentContainerStyle={{ flexDirection: "row", gap: 10 }}
+        scrollEventThrottle={100}
+        onContentSizeChange={() => {
+          if (!jumped.current && at > 1) ref.current?.scrollTo({ x: (at - 1) * (PRINT_W + 10), animated: false });
+          jumped.current = true;
+        }}
+        onScroll={(e) => {
+          const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+          if (count < list.length && contentOffset.x + layoutMeasurement.width > contentSize.width - PRINT_W * 3) setCount((n) => n + 24);
+        }}
+      >
+        {list.slice(0, count).map((item) => {
           const p = prices.get(item.pid);
           const on = item.pid === current;
           return (
             <Pressable
+              key={item.pid}
               onPress={() => { if (!on) { Haptics.selectionAsync(); onPick(item); } }}
               style={[s.print, on && s.printOn]}
               accessibilityRole="button"
@@ -140,8 +150,8 @@ function Printings({ list, prices, current, onPick }: {
               <Text style={[s.price, { fontSize: 13 }]}>{money(priceOf(p, pickFinish(p, false)))}</Text>
             </Pressable>
           );
-        }}
-      />
+        })}
+      </ScrollView>
     </View>
   );
 }
