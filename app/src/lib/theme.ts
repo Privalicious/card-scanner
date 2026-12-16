@@ -2,7 +2,7 @@
 // bumps the version so the themed() style sheets rebuild, and the layout remounts the screens.
 import type { TextStyle } from "react-native";
 
-export type ThemeName = "holo" | "brass" | "prism" | "grimoire" | "neon";
+export type ThemeName = "holo" | "brass" | "prism" | "grimoire" | "neon" | "chrome" | "aurora";
 
 type Palette = {
   bg: string; // page background
@@ -97,9 +97,33 @@ export const LOOKS: Record<ThemeName, Look> = {
     button: ["#ff3ea5", "#ff3ea5"],
     radius: 4, pill: 4, display: "ChakraPetch_700Bold", labelFont: "ChakraPetch_700Bold", caps: true,
   },
+  chrome: {
+    label: "Cyber Chrome",
+    blurb: "Liquid chrome with a cold cyan edge",
+    palette: {
+      bg: "#07080b", card: "#15181f", raised: "#252a34", sheet: "#111318", line: "#3a4150", text: "#eef2f7", dim: "#8b93a3",
+      accent: "#dfe6f1", accent2: "#6ee7ff", onAccent: "#0a0c10", accentSoft: "rgba(110,231,255,0.14)", overlay: "rgba(14,16,21,0.86)",
+      good: "#6ee7ff", warn: "#ffd27a", bad: "#ff7a8a", glow: "",
+    },
+    frame: ["#ffffff", "#6b7385", "#f4f7fb", "#4b5263"],
+    button: ["#ffffff", "#c3cbd9", "#79829a", "#dfe5ee"],
+    radius: 12, pill: 999, display: "Orbitron_700Bold", labelFont: "Orbitron_700Bold", caps: true,
+  },
+  aurora: {
+    label: "Aurora",
+    blurb: "Northern-lights green and violet, soft round shapes",
+    palette: {
+      bg: "#04121a", card: "#0b1f29", raised: "#143240", sheet: "#0a1c25", line: "#1c3a46", text: "#e9fbff", dim: "#86a9b5",
+      accent: "#5effc4", accent2: "#a77bff", onAccent: "#04121a", accentSoft: "rgba(94,255,196,0.14)", overlay: "rgba(4,18,26,0.82)",
+      good: "#5effc4", warn: "#ffd27a", bad: "#ff8bb0", glow: "",
+    },
+    frame: ["#5effc4", "#a77bff", "#5effc4", "#a77bff"],
+    button: ["#5effc4", "#a77bff"],
+    radius: 24, pill: 999, display: "Outfit_800ExtraBold", labelFont: undefined, caps: false,
+  },
 };
 
-export const THEME_ORDER: ThemeName[] = ["holo", "brass", "prism", "grimoire", "neon"];
+export const THEME_ORDER: ThemeName[] = ["holo", "brass", "prism", "grimoire", "neon", "chrome", "aurora"];
 export const DEFAULT_THEME: ThemeName = "holo";
 
 // Font files, loaded once at start (only the weights the looks use).
@@ -110,6 +134,8 @@ export const FONT_FILES = {
   CormorantGaramond_700Bold_Italic: require("@expo-google-fonts/cormorant-garamond/700Bold_Italic/CormorantGaramond_700Bold_Italic.ttf"),
   Cinzel_700Bold: require("@expo-google-fonts/cinzel/700Bold/Cinzel_700Bold.ttf"),
   ChakraPetch_700Bold: require("@expo-google-fonts/chakra-petch/700Bold/ChakraPetch_700Bold.ttf"),
+  Orbitron_700Bold: require("@expo-google-fonts/orbitron/700Bold/Orbitron_700Bold.ttf"),
+  Outfit_800ExtraBold: require("@expo-google-fonts/outfit/800ExtraBold/Outfit_800ExtraBold.ttf"),
 };
 
 export const C: Palette = { ...LOOKS[DEFAULT_THEME].palette };
