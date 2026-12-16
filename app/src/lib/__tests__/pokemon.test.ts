@@ -64,6 +64,12 @@ describe("Text outside the card guide", () => {
     const lines = [line("ASDF", 180, 40), line("Pikachu", 180, 180)];
     expect(insideGuide(lines, 1920, 1080, "right", guide).map((l) => l.text)).toEqual(["Pikachu"]);
   });
+
+  it("drops a neighbouring binder card's text that straddles the frame edge", () => {
+    // The card above's number sits on the top edge; the card to the right pokes in at the side
+    const lines = [line("SVI EN 101/198", 180, 150), line("Charmander", 275, 300), line("Pikachu", 180, 180), line("SVI EN 063/198", 180, 400)];
+    expect(insideGuide(lines, 1920, 1080, "right", guide).map((l) => l.text)).toEqual(["Pikachu", "SVI EN 063/198"]);
+  });
 });
 
 import { readChecks } from "../match";

@@ -12,7 +12,7 @@ import { BinderPicker } from "../components/BinderPicker";
 import { BinderReview, type Pocket } from "../components/BinderReview";
 import { CardFixer, type PendingScan } from "../components/CardFixer";
 import { ScanHistory } from "../components/ScanHistory";
-import { GRIDS, splitPockets } from "../lib/binder";
+import { GRIDS, splitPage, type PageGuide } from "../lib/binder";
 import { familyRefs } from "../lib/artRefs";
 import { CONDITIONS, money, pickFinish, priceOf, type Condition } from "../lib/cards";
 import { askFeedback, bigPullFeedback, feedbackPrefs, loadScanPause, loadFeedback, scanFeedback } from "../lib/feedback";
@@ -121,6 +121,9 @@ export default function Scan() {
         loadScanPause().then((sec) => gate.current.setCooldown(sec * 1000)).catch(() => {});
         loadJpNames().then(setJpReady).catch(() => {});
         // The binder scans are saved to, if it still exists
+        const gl = await getMeta("binderGrid");
+        const gi = GRIDS.findIndex((x) => x.label === gl);
+        if (gi >= 0) setGridIdx(gi);
         const sb = await getMeta("scanBinder");
         setSaveBinder(sb && (await listBinders()).some((b) => b.name === sb) ? sb : null);
         const g = await enabledGames();
@@ -183,6 +186,19 @@ export default function Scan() {
     root.measureInWindow((rx, ry, viewW, viewH) => {
       guide.measureInWindow((gx, gy, width, height) => {
         if (width > 0 && viewW > 0) guideRect.current = { x: gx - rx, y: gy - ry, width, height, viewW, viewH };
+      });
+    });
+  }, []);
+
+  // Where the binder-page guide sits, to tell which pocket each line of the photo is in
+  const pageRef = useRef<ComponentRef<typeof View>>(null);
+  const pageRect = useRef<PageGuide | null>(null);
+  const measurePage = useCallback(() => {
+    const root = rootRef.current, page = pageRef.current;
+    if (!root || !page) return;
+    root.measureInWindow((rx, ry, viewW, viewH) => {
+      page.measureInWindow((gx, gy, width, height) => {
+        if (width > 0 && viewW > 0) pageRect.current = { x: gx - rx, y: gy - ry, width, height, viewW, viewH };
       });
     });
   }, []);
@@ -409,7 +425,7 @@ export default function Scan() {
       const file = await photoOutput.capturePhotoToFile({ flashMode: "off" }, {});
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       const text = await PhotoRecognizer({ uri: file.filePath });
-      const cells = splitPockets(rawLines(text), grid);
+      const cells = splitPage(rawLines(text), grid, file.width, file.height, pageRect.current);
       const results = await Promise.all(cells.map((c) => (c.length ? matchLines(c, settings.current.active, { pattern: settings.current.pattern || undefined }) : Promise.resolve(null))));
       const ps: Pocket[] = results.map((r) => {
         if (!r) return { options: [], chosen: -1, confident: false };
@@ -522,7 +538,7 @@ export default function Scan() {
           <Chip icon="flashlight" on={torch} label="Light" iconOnly onPress={() => setTorch(!torch)} />
           <Chip icon={paused ? "play" : "pause"} on={paused} label={paused ? "Paused" : "Pause"} iconOnly={!paused} onPress={() => setPaused(!paused)} />
           <Chip icon="book-open-page-variant-outline" on={binder} label="Binder page" onPress={() => { setBinder(!binder); setStatus(null); }} />
-          {binder && <Chip on label={grid.label} onPress={() => setGridIdx((gridIdx + 1) % GRIDS.length)} />}
+          {binder && <Chip on label={grid.label} onPress={() => { const n = (gridIdx + 1) % GRIDS.length; setGridIdx(n); setMeta("binderGrid", GRIDS[n].label).catch(() => {}); }} />}
           <Chip icon="history" label="History" onPress={() => setHistory(true)} />
           <Chip icon="text-recognition" on={showRaw} label="Show text read" iconOnly onPress={() => setShowRaw(!showRaw)} />
         </ScrollView>
@@ -530,7 +546,7 @@ export default function Scan() {
         {/* Card guide and live status */}
         {binder ? (
           <View style={s.guideWrap}>
-            <View style={[s.page, { aspectRatio: (63 * grid.cols) / (88 * grid.rows) }]} pointerEvents="none">
+            <View ref={pageRef} onLayout={measurePage} key={grid.label} style={[s.page, { aspectRatio: (63 * grid.cols) / (88 * grid.rows) }]} pointerEvents="none">
               {Array.from({ length: grid.rows }).map((_, r) => (
                 <View key={r} style={{ flex: 1, flexDirection: "row" }}>
                   {Array.from({ length: grid.cols }).map((__, c) => <View key={c} style={s.pocketGuide} />)}

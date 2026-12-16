@@ -17,7 +17,10 @@ export function rawLines(result: Text): RawLine[] {
   return result.blocks
     .flatMap((b) => b.lines)
     .filter((l) => l.lineFrame && l.lineText)
-    .map((l) => ({ text: l.lineText, x: l.lineFrame.x, y: l.lineFrame.y, width: l.lineFrame.width, height: l.lineFrame.height }));
+    .map((l) => ({
+      text: l.lineText, x: l.lineFrame.x, y: l.lineFrame.y, width: l.lineFrame.width, height: l.lineFrame.height,
+      ...(l.lineCornerPoints && l.lineCornerPoints.length === 4 ? { corners: l.lineCornerPoints } : {}),
+    }));
 }
 
 let last: { key: string; result: ScanResult | null } | null = null;

@@ -7,6 +7,8 @@ export interface RawLine {
   y: number;
   width: number;
   height: number;
+  /** The text's corners, clockwise from its top-left (when the recognizer gives them) */
+  corners?: { x: number; y: number }[];
 }
 
 /**
@@ -57,12 +59,16 @@ export function insideGuide(lines: RawLine[], frameW: number, frameH: number, or
   const scale = Math.max(guide.viewW / W, guide.viewH / H);
   const ox = (guide.viewW - W * scale) / 2;
   const oy = (guide.viewH - H * scale) / 2;
-  const cx = guide.x + guide.width / 2, cy = guide.y + guide.height / 2;
-  const hw = (guide.width * slack) / 2, hh = (guide.height * slack) / 2;
+  // Keep a line only when most of its box is inside the guide: in a binder the neighbouring
+  // cards' text sits right at the guide's edges, so a line that straddles an edge is theirs.
+  const gx0 = guide.x - (guide.width * (slack - 1)) / 2, gx1 = guide.x + guide.width + (guide.width * (slack - 1)) / 2;
+  const gy0 = guide.y - (guide.height * (slack - 1)) / 2, gy1 = guide.y + guide.height + (guide.height * (slack - 1)) / 2;
   const keep = lines.filter((l) => {
-    const vx = (l.x + l.width / 2) * scale + ox;
-    const vy = (l.y + l.height / 2) * scale + oy;
-    return Math.abs(vx - cx) <= hw && Math.abs(vy - cy) <= hh;
+    const x0 = l.x * scale + ox, x1 = (l.x + l.width) * scale + ox;
+    const y0 = l.y * scale + oy, y1 = (l.y + l.height) * scale + oy;
+    const w = Math.max(0, Math.min(x1, gx1) - Math.max(x0, gx0));
+    const h = Math.max(0, Math.min(y1, gy1) - Math.max(y0, gy0));
+    return w * h >= 0.75 * (x1 - x0) * (y1 - y0);
   });
   // Text only outside the frame (a keyboard, a box behind the card) is never the card's
   return keep;
