@@ -50,26 +50,41 @@ export interface ViewGuide { x: number; y: number; width: number; height: number
  */
 export function insideGuide(lines: RawLine[], frameW: number, frameH: number, orientation: string, guide: ViewGuide | null, slack = 1.08): RawLine[] {
   if (!guide || !lines.length || !frameW || !frameH) return lines;
-  // Text boxes taller than wide: the coordinates aren't upright, so the mapping below wouldn't hold
-  const tall = lines.filter((l) => l.height > l.width * 1.2).length;
-  if (tall > lines.length / 2) return lines;
-  const sideways = orientation === "left" || orientation === "right";
-  const W = sideways ? frameH : frameW;
-  const H = sideways ? frameW : frameH;
-  const scale = Math.max(guide.viewW / W, guide.viewH / H);
-  const ox = (guide.viewW - W * scale) / 2;
-  const oy = (guide.viewH - H * scale) / 2;
   // Keep a line only when most of its box is inside the guide: in a binder the neighbouring
   // cards' text sits right at the guide's edges, so a line that straddles an edge is theirs.
   const gx0 = guide.x - (guide.width * (slack - 1)) / 2, gx1 = guide.x + guide.width + (guide.width * (slack - 1)) / 2;
   const gy0 = guide.y - (guide.height * (slack - 1)) / 2, gy1 = guide.y + guide.height + (guide.height * (slack - 1)) / 2;
-  const keep = lines.filter((l) => {
-    const x0 = l.x * scale + ox, x1 = (l.x + l.width) * scale + ox;
-    const y0 = l.y * scale + oy, y1 = (l.y + l.height) * scale + oy;
-    const w = Math.max(0, Math.min(x1, gx1) - Math.max(x0, gx0));
-    const h = Math.max(0, Math.min(y1, gy1) - Math.max(y0, gy0));
-    return w * h >= 0.75 * (x1 - x0) * (y1 - y0);
-  });
+  const inside = (boxes: RawLine[], W: number, H: number) => {
+    const scale = Math.max(guide.viewW / W, guide.viewH / H);
+    const ox = (guide.viewW - W * scale) / 2;
+    const oy = (guide.viewH - H * scale) / 2;
+    return boxes.map((l) => {
+      const x0 = l.x * scale + ox, x1 = (l.x + l.width) * scale + ox;
+      const y0 = l.y * scale + oy, y1 = (l.y + l.height) * scale + oy;
+      const w = Math.max(0, Math.min(x1, gx1) - Math.max(x0, gx0));
+      const h = Math.max(0, Math.min(y1, gy1) - Math.max(y0, gy0));
+      return w * h >= 0.75 * (x1 - x0) * (y1 - y0);
+    });
+  };
+
+  const tall = lines.filter((l) => l.height > l.width * 1.2).length;
+  if (tall > lines.length / 2) {
+    // Text boxes taller than wide: the recognizer gave the camera's own (unturned) coordinates.
+    // Turn them a quarter turn each way and keep whichever puts more text inside the frame
+    // (the card being scanned is in the frame); the frame's orientation breaks a tie.
+    const cw = lines.map((l) => ({ ...l, x: frameH - (l.y + l.height), y: l.x, width: l.height, height: l.width }));
+    const ccw = lines.map((l) => ({ ...l, x: l.y, y: frameW - (l.x + l.width), width: l.height, height: l.width }));
+    const tries = (orientation === "left" ? [cw, ccw] : [ccw, cw]).map((boxes) => {
+      const mask = inside(boxes, frameH, frameW);
+      return { mask, score: boxes.reduce((sum, b, i) => sum + (mask[i] ? b.width * b.height : 0), 0) };
+    });
+    const best = tries[1].score > tries[0].score ? tries[1] : tries[0];
+    return lines.filter((_, i) => best.mask[i]);
+  }
+  const sideways = orientation === "left" || orientation === "right";
+  const W = sideways ? frameH : frameW;
+  const H = sideways ? frameW : frameH;
+  const mask = inside(lines, W, H);
   // Text only outside the frame (a keyboard, a box behind the card) is never the card's
-  return keep;
+  return lines.filter((_, i) => mask[i]);
 }

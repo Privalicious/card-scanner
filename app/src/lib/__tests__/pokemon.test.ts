@@ -65,6 +65,14 @@ describe("Text outside the card guide", () => {
     expect(insideGuide(lines, 1920, 1080, "right", guide).map((l) => l.text)).toEqual(["Pikachu"]);
   });
 
+  it("filters unturned camera coordinates too (text boxes taller than wide)", () => {
+    // The same scene, but the recognizer reported the camera's own coordinates (turned a quarter turn)
+    const raw = (l: RawLine): RawLine => ({ ...l, x: 1920 - (l.y + l.height), y: l.x, width: l.height, height: l.width });
+    const lines = [line("Kindred Discovery", 180, 180), line("WOT EN 0022", 180, 400), line("Brain Freeze", 330, 180), line("SOA EN 0013", 330, 400)].map(raw);
+    expect(insideGuide(lines, 1920, 1080, "right", guide).map((l) => l.text)).toEqual(["Kindred Discovery", "WOT EN 0022"]);
+    expect(insideGuide(lines, 1920, 1080, "left", guide).map((l) => l.text)).toEqual(["Kindred Discovery", "WOT EN 0022"]);
+  });
+
   it("drops a neighbouring binder card's text that straddles the frame edge", () => {
     // The card above's number sits on the top edge; the card to the right pokes in at the side
     const lines = [line("SVI EN 101/198", 180, 150), line("Charmander", 275, 300), line("Pikachu", 180, 180), line("SVI EN 063/198", 180, 400)];
