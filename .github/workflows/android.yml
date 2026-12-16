@@ -181,6 +181,8 @@ jobs:
             /tmp/screens
       - name: Publish walkthrough screenshots
         if: always() && github.event_name == 'pull_request'
+        # A GitHub upload hiccup (HTTP 502) must not fail a walkthrough that passed
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
