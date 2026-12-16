@@ -1,11 +1,11 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import * as Haptics from "expo-haptics";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CONDITIONS, finishesFor, money, pickFinish, priceOf, rarityLabel, tcgplayerUrl, type Condition } from "../lib/cards";
 import {
-  addToCollection, addWant, getDetails, getPrices, recordOwnedPrices,
+  addToCollection, addWant, getDetails, getPrices, otherPrintings, recordOwnedPrices,
   type CardDetails, type CardRecord, type PriceData,
 } from "../lib/db";
 import { GAME_LABELS } from "../lib/sync";
@@ -69,7 +69,87 @@ export function CardDetail({ cards, index, prices, onClose }: {
 
 const legalColor = (status: string) => ({ legal: C.good, banned: C.bad, restricted: C.warn, "not legal": C.line } as Record<string, string>)[status];
 
+/**
+ * One page of the pager. It can show any printing of its card: tapping a
+ * printing in the strip swaps the page to it without leaving the list.
+ */
 const CardPage = memo(function CardPage({ card, width, height, known }: { card: CardRecord; width: number; height: number; known?: PriceData }) {
+  const [shown, setShown] = useState(card);
+  const [printings, setPrintings] = useState<CardRecord[]>([]);
+  const [printPrices, setPrintPrices] = useState<Map<number, PriceData>>(new Map());
+
+  useEffect(() => {
+    let live = true;
+    setShown(card);
+    otherPrintings(card).then(async (list) => {
+      if (!live) return;
+      setPrintings(list);
+      if (list.length > 1) {
+        const m = await getPrices(list.map((c) => c.pid));
+        if (live) setPrintPrices(m);
+      }
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [card]);
+
+  const strip = printings.length > 1 ? (
+    <Printings list={printings} prices={printPrices} current={shown.pid} onPick={setShown} />
+  ) : null;
+  const shownKnown = shown.pid === card.pid ? known : printPrices.get(shown.pid);
+  return <CardBody key={shown.pid} card={shown} width={width} height={height} known={shownKnown} printings={strip} />;
+});
+
+/** A sideways strip of every printing, newest set first; the one on screen is outlined. */
+function Printings({ list, prices, current, onPick }: {
+  list: CardRecord[];
+  prices: Map<number, PriceData>;
+  current: number;
+  onPick: (c: CardRecord) => void;
+}) {
+  const ref = useRef<FlatList<CardRecord>>(null);
+  const start = Math.max(0, list.findIndex((c) => c.pid === current));
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={s.h}>Printings ({list.length})</Text>
+      <FlatList
+        ref={ref}
+        data={list}
+        horizontal
+        nestedScrollEnabled
+        showsHorizontalScrollIndicator={false}
+        keyExtractor={(c) => String(c.pid)}
+        initialScrollIndex={start > 2 ? start - 1 : 0}
+        getItemLayout={(_, i) => ({ length: PRINT_W + 10, offset: (PRINT_W + 10) * i, index: i })}
+        initialNumToRender={6}
+        windowSize={5}
+        contentContainerStyle={{ gap: 10 }}
+        renderItem={({ item }) => {
+          const p = prices.get(item.pid);
+          const on = item.pid === current;
+          return (
+            <Pressable
+              onPress={() => { if (!on) { Haptics.selectionAsync(); onPick(item); } }}
+              style={[s.print, on && s.printOn]}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.setName ?? item.setAbbr ?? "Printing"}${item.number ? ` number ${item.number}` : ""}`}
+              accessibilityState={{ selected: on }}
+            >
+              <CardImage card={item} width={PRINT_W - 8} />
+              <Text style={[s.text, { fontSize: 12, fontWeight: "700" }]} numberOfLines={1}>{item.setAbbr ?? "—"}{item.number ? ` · #${item.number}` : ""}</Text>
+              <Text style={[s.dim, { fontSize: 11 }]} numberOfLines={1}>{item.setName ?? ""}</Text>
+              <Text style={[s.price, { fontSize: 13 }]}>{money(priceOf(p, pickFinish(p, false)))}</Text>
+            </Pressable>
+          );
+        }}
+      />
+    </View>
+  );
+}
+const PRINT_W = 96;
+
+const CardBody = memo(function CardBody({ card, width, height, known, printings }: {
+  card: CardRecord; width: number; height: number; known?: PriceData; printings: ReactNode;
+}) {
   const [prices, setPrices] = useState<PriceData | undefined>(known);
   const [details, setDetails] = useState<CardDetails | null | undefined>(undefined);
   const [finish, setFinish] = useState(pickFinish(known, false));
@@ -120,6 +200,7 @@ const CardPage = memo(function CardPage({ card, width, height, known }: { card: 
       <Text style={s.dim}>
         {GAME_LABELS[card.game]} · {card.setName} ({card.setAbbr}){card.number ? ` · #${card.number}` : ""} · {rarityLabel(card.game, card.rarity)}
       </Text>
+      {printings}
 
       <Text style={s.h}>Prices (TCGplayer, near mint)</Text>
       {finishesFor(prices).map((f) => (
@@ -224,5 +305,7 @@ const s = themed(() => StyleSheet.create({
   btnText: { color: C.onAccent, fontWeight: "600" },
   legal: { borderWidth: 1, borderRadius: Math.min(L.pill, 18), paddingHorizontal: 10, paddingVertical: 5, minWidth: 92 },
   chartBox: { backgroundColor: C.card, borderRadius: Math.min(L.radius, 16), padding: 12, gap: 6 },
+  print: { width: PRINT_W, padding: 4, gap: 2, borderRadius: Math.min(L.radius, 12), backgroundColor: C.card, borderWidth: 1.5, borderColor: "transparent" },
+  printOn: { borderColor: C.accent, backgroundColor: C.accentSoft },
   textBox: { backgroundColor: C.card, borderRadius: Math.min(L.radius, 16), padding: 12, gap: 8 },
 }));

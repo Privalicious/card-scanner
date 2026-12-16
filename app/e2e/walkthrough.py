@@ -178,7 +178,14 @@ if pos:
     time.sleep(3)
     shot("card-detail")
     swipe_up()
-    tap(r"^Add to want list")
+    if find(r"^Printings \(\d+\)"):
+        shot("card-printings")
+    for _ in range(3):  # the printings strip can push the buttons further down
+        if tap(r"^Add to want list", wait=3, required=False):
+            break
+        swipe_up()
+    else:
+        tap(r"^Add to want list")
     tap(r"^Add .* to collection")
     shot("card-added")
     swipe_up()
