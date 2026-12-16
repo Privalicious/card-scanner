@@ -50,11 +50,23 @@ export interface ViewGuide { x: number; y: number; width: number; height: number
  */
 export function insideGuide(lines: RawLine[], frameW: number, frameH: number, orientation: string, guide: ViewGuide | null, slack = 1.08): RawLine[] {
   if (!guide || !lines.length || !frameW || !frameH) return lines;
+  const { mask } = guideMask(lines, frameW, frameH, orientation, guide, slack);
+  // Text only outside the frame (a keyboard, a box behind the card) is never the card's
+  return lines.filter((_, i) => mask[i]);
+}
+
+export interface ViewBox { text: string; x: number; y: number; width: number; height: number; kept: boolean }
+
+/**
+ * Where each line lands on screen and whether it counts as inside the guide. Also used to
+ * draw the boxes when "Show text read" is on, to check the mapping on a real phone.
+ */
+export function guideMask(lines: RawLine[], frameW: number, frameH: number, orientation: string, guide: ViewGuide, slack = 1.08): { mask: boolean[]; boxes: ViewBox[]; mode: string } {
   // Keep a line only when most of its box is inside the guide: in a binder the neighbouring
   // cards' text sits right at the guide's edges, so a line that straddles an edge is theirs.
   const gx0 = guide.x - (guide.width * (slack - 1)) / 2, gx1 = guide.x + guide.width + (guide.width * (slack - 1)) / 2;
   const gy0 = guide.y - (guide.height * (slack - 1)) / 2, gy1 = guide.y + guide.height + (guide.height * (slack - 1)) / 2;
-  const inside = (boxes: RawLine[], W: number, H: number) => {
+  const place = (boxes: RawLine[], W: number, H: number) => {
     const scale = Math.max(guide.viewW / W, guide.viewH / H);
     const ox = (guide.viewW - W * scale) / 2;
     const oy = (guide.viewH - H * scale) / 2;
@@ -63,7 +75,7 @@ export function insideGuide(lines: RawLine[], frameW: number, frameH: number, or
       const y0 = l.y * scale + oy, y1 = (l.y + l.height) * scale + oy;
       const w = Math.max(0, Math.min(x1, gx1) - Math.max(x0, gx0));
       const h = Math.max(0, Math.min(y1, gy1) - Math.max(y0, gy0));
-      return w * h >= 0.75 * (x1 - x0) * (y1 - y0);
+      return { text: l.text, x: x0, y: y0, width: x1 - x0, height: y1 - y0, kept: w * h >= 0.75 * (x1 - x0) * (y1 - y0) };
     });
   };
 
@@ -74,17 +86,16 @@ export function insideGuide(lines: RawLine[], frameW: number, frameH: number, or
     // (the card being scanned is in the frame); the frame's orientation breaks a tie.
     const cw = lines.map((l) => ({ ...l, x: frameH - (l.y + l.height), y: l.x, width: l.height, height: l.width }));
     const ccw = lines.map((l) => ({ ...l, x: l.y, y: frameW - (l.x + l.width), width: l.height, height: l.width }));
-    const tries = (orientation === "left" ? [cw, ccw] : [ccw, cw]).map((boxes) => {
-      const mask = inside(boxes, frameH, frameW);
-      return { mask, score: boxes.reduce((sum, b, i) => sum + (mask[i] ? b.width * b.height : 0), 0) };
+    const tries = (orientation === "left" ? [["cw", cw], ["ccw", ccw]] as const : [["ccw", ccw], ["cw", cw]] as const).map(([name, b]) => {
+      const boxes = place(b as RawLine[], frameH, frameW);
+      return { name, boxes, score: boxes.reduce((sum, v) => sum + (v.kept ? v.width * v.height : 0), 0) };
     });
     const best = tries[1].score > tries[0].score ? tries[1] : tries[0];
-    return lines.filter((_, i) => best.mask[i]);
+    return { mask: best.boxes.map((b) => b.kept), boxes: best.boxes, mode: `turned ${best.name}` };
   }
   const sideways = orientation === "left" || orientation === "right";
   const W = sideways ? frameH : frameW;
   const H = sideways ? frameW : frameH;
-  const mask = inside(lines, W, H);
-  // Text only outside the frame (a keyboard, a box behind the card) is never the card's
-  return lines.filter((_, i) => mask[i]);
+  const boxes = place(lines, W, H);
+  return { mask: boxes.map((b) => b.kept), boxes, mode: "upright" };
 }

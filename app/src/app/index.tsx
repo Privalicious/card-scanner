@@ -21,7 +21,7 @@ import { LiveScanGate } from "../lib/liveGate";
 import { readChecks, type Features, type GameKey } from "../lib/match";
 import { artMargin, cameraFingerprints, MIN_MARGIN, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
 import { matchLines, matchText, rawLines } from "../lib/scanner";
-import { insideGuide } from "../lib/ocrLayout";
+import { guideMask, insideGuide, type ViewBox } from "../lib/ocrLayout";
 import { loadJpNames } from "../lib/jpNames";
 import { loadSellThreshold, sellSort } from "../lib/sell";
 import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
@@ -79,6 +79,9 @@ export default function Scan() {
   const [raw, setRaw] = useState("");
   const [binder, setBinder] = useState(false);
   const [gridIdx, setGridIdx] = useState(0);
+  const [debug, setDebug] = useState<{ boxes: ViewBox[]; info: string } | null>(null);
+  const debugOn = useRef(false);
+  debugOn.current = !!debug;
   const [binderBusy, setBinderBusy] = useState(false);
   const [pockets, setPockets] = useState<Pocket[] | null>(null);
   const [pocketPrices, setPocketPrices] = useState<Map<number, PriceData>>(new Map());
@@ -241,7 +244,15 @@ export default function Scan() {
       return;
     }
     busy.current = true;
-    if (showRawRef.current) setRaw(text.resultText.slice(0, 400));
+    if (showRawRef.current) {
+      setRaw(text.resultText.slice(0, 400));
+      // Draw where each line was placed on screen, to check the frame filter on a real phone
+      const g = guideRect.current;
+      if (g && frameW && frameH) {
+        const m = guideMask(rawLines(text), frameW, frameH, orientation, g);
+        setDebug({ boxes: m.boxes, info: `${frameW}×${frameH} ${orientation} · ${m.mode} · view ${Math.round(g.viewW)}×${Math.round(g.viewH)}` });
+      }
+    } else if (debugOn.current) setDebug(null);
     try {
       const result = text.blocks.length
         ? await matchText(text, settings.current.active, { pattern: settings.current.pattern || undefined }, (lines) => insideGuide(lines, frameW, frameH, orientation, guideRect.current))
@@ -499,6 +510,14 @@ export default function Scan() {
           enableNativeTapToFocusGesture
           enableNativeZoomGesture
         />
+      )}
+      {debug && showRaw && !binder && (
+        <View style={[StyleSheet.absoluteFill, { zIndex: 50, elevation: 50 }]} pointerEvents="none">
+          {debug.boxes.map((b, i) => (
+            <View key={i} style={{ position: "absolute", left: b.x, top: b.y, width: b.width, height: b.height, borderWidth: 2, borderColor: b.kept ? "#3dff7a" : "#ff3d5a" }} />
+          ))}
+          <Text style={{ position: "absolute", left: 8, top: "52%", color: "#fff", backgroundColor: "rgba(0,0,0,0.7)", fontSize: 11, padding: 4 }}>{debug.info}</Text>
+        </View>
       )}
       <SafeAreaView style={s.fill} edges={["top"]}>
         {/* Running tally */}
