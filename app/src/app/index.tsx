@@ -5,7 +5,7 @@ import { Link, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentRef } from "react";
 import { Animated, AppState, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput, usePhotoOutput } from "react-native-vision-camera";
+import { Camera, CommonResolutions, type CameraRef, useCameraDevice, useCameraPermission, useFrameOutput, usePhotoOutput } from "react-native-vision-camera";
 import { PhotoRecognizer, useTextRecognition, type Text as OcrText } from "react-native-vision-camera-ocr-plus";
 import { createSynchronizable, scheduleOnRN } from "react-native-worklets";
 import { BinderPicker } from "../components/BinderPicker";
@@ -19,7 +19,7 @@ import { askFeedback, bigPullFeedback, feedbackPrefs, loadScanPause, loadFeedbac
 import { addToCollection, getMeta, listBinders, setMeta, getPrices, logScans, printsInFamily, recordOwnedPrices, removeFromCollection, type CardRecord, type PriceData } from "../lib/db";
 import { LiveScanGate } from "../lib/liveGate";
 import { readChecks, type Features, type GameKey } from "../lib/match";
-import { artMargin, cameraFingerprints, MIN_MARGIN, needsPrint, normalizeFp, pickPrint, sampleThumbs, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
+import { artMargin, cameraFingerprints, MIN_MARGIN, needsPrint, normalizeFp, pickPrint, sampleThumbs, frameLuma, lowLightNext, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
 import { matchLines, matchText, rawLines } from "../lib/scanner";
 import { guideMask, insideGuide, type ViewBox } from "../lib/ocrLayout";
 import { loadJpNames } from "../lib/jpNames";
@@ -105,6 +105,24 @@ export default function Scan() {
   const printReq = useMemo(() => createSynchronizable<string>(""), []);
   const guideRect = useRef<GuideRect | null>(null);
   const rootRef = useRef<ComponentRef<typeof View>>(null);
+  const cameraRef = useRef<CameraRef>(null);
+  // Tap to focus: where the last tap landed (shows a ring there for a moment)
+  const [focusRing, setFocusRing] = useState<{ x: number; y: number; key: number } | null>(null);
+  const tapStart = useRef<{ x: number; y: number; t: number } | null>(null);
+  const focusAt = useCallback((x: number, y: number) => {
+    setFocusRing({ x, y, key: Date.now() });
+    cameraRef.current?.focusTo({ x, y }, { responsiveness: "snappy", adaptiveness: "continuous" }).catch(() => {});
+  }, []);
+  // Low light: the frame worklet reports the middle of the frame's brightness every few frames
+  const [lowLight, setLowLight] = useState(false);
+  const lumas = useRef<number[]>([]);
+  const lumaTick = useMemo(() => createSynchronizable<number>(0), []);
+  const onLuma = useCallback((v: number) => {
+    const r = lumas.current;
+    r.push(v);
+    if (r.length > 4) r.shift();
+    setLowLight((was) => lowLightNext(was, r));
+  }, []);
   const guideRef = useRef<ComponentRef<typeof View>>(null);
   const thumbs = useRef<{ data: number[]; at: number } | null>(null);
   const artWait = useRef<{ norm: string; since: number } | null>(null);
@@ -363,6 +381,15 @@ export default function Scan() {
       "worklet";
       const result = scanText(frame);
       scheduleOnRN(onText, result, frame.width, frame.height, frame.orientation as string);
+      const tick = lumaTick.getDirty() + 1;
+      lumaTick.setBlocking(tick % 12);
+      if (tick >= 12 && frame.hasPixelBuffer) {
+        try {
+          scheduleOnRN(onLuma, frameLuma(new Uint8Array(frame.getPixelBuffer()), frame.width, frame.height, frame.bytesPerRow));
+        } catch {
+          // No pixels this frame
+        }
+      }
       const req = printReq.getDirty();
       if (req !== "" && frame.hasPixelBuffer) {
         printReq.setBlocking("");
@@ -499,18 +526,32 @@ export default function Scan() {
   const live = focused && appActive && !paused && !fixing && !review && hasData === true;
 
   return (
-    <View ref={rootRef} style={[s.fill, { backgroundColor: "black" }]} onLayout={measureGuide}>
+    <View
+      ref={rootRef}
+      style={[s.fill, { backgroundColor: "black" }]}
+      onLayout={measureGuide}
+      // Tap to focus: taps that no button takes reach here. A short tap that barely moved focuses there.
+      onStartShouldSetResponder={() => true}
+      onResponderGrant={(e) => { tapStart.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, t: Date.now() }; }}
+      onResponderRelease={(e) => {
+        const t = tapStart.current;
+        tapStart.current = null;
+        const { pageX, pageY } = e.nativeEvent;
+        if (t && Date.now() - t.t < 600 && Math.hypot(pageX - t.x, pageY - t.y) < 20) focusAt(pageX, pageY);
+      }}
+    >
       {device && (
         <Camera
+          ref={cameraRef}
           style={StyleSheet.absoluteFill}
           device={device}
           isActive={focused && appActive && hasData === true}
           outputs={binder ? [photoOutput] : [frameOutput]}
           torchMode={torch ? "on" : "off"}
-          enableNativeTapToFocusGesture
           enableNativeZoomGesture
         />
       )}
+      {focusRing && <FocusRing key={focusRing.key} x={focusRing.x} y={focusRing.y} onDone={() => setFocusRing(null)} />}
       {debug && showRaw && !binder && (
         <View style={[StyleSheet.absoluteFill, { zIndex: 50, elevation: 50 }]} pointerEvents="none">
           {debug.boxes.map((b, i) => (
@@ -580,7 +621,7 @@ export default function Scan() {
             </Pressable>
           </View>
         ) : (
-        <View style={s.guideWrap} pointerEvents="none">
+        <View style={s.guideWrap} pointerEvents="box-none">
           <View ref={guideRef} onLayout={measureGuide} style={[s.guide, frameBorder(), status?.tone === "good" && sides(C.good), status?.tone === "warn" && sides(C.warn)]} />
           <View style={s.statusBox}>
             <Text style={s.statusText} numberOfLines={1}>
@@ -588,6 +629,12 @@ export default function Scan() {
             </Text>
             {!!status?.read && live && <Text style={s.readText} numberOfLines={1}>{status.read}</Text>}
           </View>
+          {lowLight && !torch && live && (
+            <Pressable onPress={() => setTorch(true)} style={s.lowLight} pointerEvents="auto" accessibilityLabel="Turn on the light">
+              <MaterialCommunityIcons name="weather-night" size={15} color="#1a1206" />
+              <Text style={s.lowLightText}>Too dark to read cards. Tap for light</Text>
+            </Pressable>
+          )}
           {showRaw && !!raw && (
             <Text style={s.rawText} numberOfLines={10}>{raw}</Text>
           )}
@@ -765,6 +812,8 @@ const s = themed(() => StyleSheet.create({
   guide: { height: "78%", aspectRatio: 63 / 88, borderWidth: 3, borderRadius: Math.min(L.radius, 18) },
   statusBox: { marginTop: 8, backgroundColor: C.overlay, paddingHorizontal: 14, paddingVertical: 6, borderRadius: Math.min(L.pill, 16), alignItems: "center", maxWidth: "90%" },
   statusText: { color: C.text, fontWeight: "600" },
+  lowLight: { marginTop: 8, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#ffd257", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
+  lowLightText: { color: "#1a1206", fontWeight: "700", fontSize: 13 },
   readText: { color: C.dim, fontSize: 11 },
   page: { height: "72%", maxWidth: "94%", borderWidth: 2, borderColor: "rgba(255,255,255,0.75)", borderRadius: 10, overflow: "hidden" },
   pocketGuide: { flex: 1, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.45)" },
@@ -800,6 +849,30 @@ const s = themed(() => StyleSheet.create({
 }));
 
 /** The card just scanned, shown big for a moment. A big pull ($20+) gets a gold burst and the parts of the card that were read. */
+/** A ring that shrinks onto the tapped point, then fades. */
+function FocusRing({ x, y, onDone }: { x: number; y: number; onDone: () => void }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.sequence([
+      Animated.timing(v, { toValue: 1, duration: 220, useNativeDriver: true }),
+      Animated.delay(500),
+      Animated.timing(v, { toValue: 2, duration: 250, useNativeDriver: true }),
+    ]).start(onDone);
+  }, [v, onDone]);
+  const R = 34;
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={{
+        position: "absolute", left: x - R, top: y - R, width: R * 2, height: R * 2, borderRadius: R,
+        borderWidth: 2, borderColor: "#ffd257", zIndex: 60, elevation: 60,
+        opacity: v.interpolate({ inputRange: [0, 0.3, 1, 2], outputRange: [0, 1, 1, 0] }),
+        transform: [{ scale: v.interpolate({ inputRange: [0, 1, 2], outputRange: [1.6, 1, 1] }) }],
+      }}
+    />
+  );
+}
+
 function ScanFlash({ flash }: { flash: { card: CardRecord; price: number | null; sure: boolean; big: boolean; checks: ReturnType<typeof readChecks> | null } }) {
   const pop = useRef(new Animated.Value(flash.big ? 0.6 : 1)).current;
   const glow = useRef(new Animated.Value(0)).current;

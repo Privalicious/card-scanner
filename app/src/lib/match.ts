@@ -16,6 +16,10 @@ export interface Features {
   setCodes: string[]; // uppercase tokens that may be set codes, e.g. FDN, OGN
   /** Names tried with a short last word cut off (a misread "ex"); they score a little lower than a full read */
   cuts?: string[];
+  /** A type line, power/toughness or rules text was read: a playable card, not an Art Series card */
+  rulesText?: boolean;
+  /** "Art Series" / "Art Card" was read off the card */
+  artSeries?: boolean;
 }
 
 export interface CandidateCard {
@@ -41,6 +45,8 @@ export interface Scored<C extends CandidateCard = CandidateCard> {
 
 const NUM_FRACTION = /\b([A-Z]{0,4}\d{1,4}[a-z*★]?)\s*\/\s*([A-Z]{0,4}\d{1,4})\b/g;
 const BARE_NUMBER = /^(?:[A-Z]{0,4})?\d{1,4}[a-z★]?$/;
+const TYPE_LINE = /\b(creature|instant|sorcery|enchantment|artifact|planeswalker|battle)\b.*(—|-|$)/i;
+const ART_CARD = /\bart card\b/;
 const SET_TOKEN = /^[A-Z0-9]{2,5}$/;
 // Words printed on cards that are never names.
 const NOISE = new Set(
@@ -67,10 +73,16 @@ export function extractFeatures(lines: OcrLine[]): Features {
   const numbers: Features["numbers"] = [];
   const setCodes: string[] = [];
   const cuts = new Set<string>();
+  let rulesText = false;
+  let artSeries = false;
 
   for (const line of lines) {
     const text = line.text.trim();
     if (!text) continue;
+    if (/\bart (series|card)\b/i.test(text)) artSeries = true;
+    if (TYPE_LINE.test(text) || /^\*?\d{1,2}\*?\s*\/\s*\*?\d{1,2}\*?$/.test(text) || (text.match(/\b[a-z]{2,}\b/g) ?? []).length >= 4) {
+      rulesText = true;
+    }
 
     // Collector numbers like 006/017, 227*/221, TG05/TG30
     for (const m of text.matchAll(NUM_FRACTION)) {
@@ -113,6 +125,8 @@ export function extractFeatures(lines: OcrLine[]): Features {
     numbers: dedupe(numbers, (x) => `${x.key}/${x.total ?? ""}`),
     setCodes: [...new Set(setCodes)],
     cuts: [...cuts],
+    rulesText,
+    artSeries,
   };
 }
 
@@ -142,6 +156,18 @@ export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]
       const sc = nameScore(n, card.norm) - (f.cuts?.includes(n) ? 0.05 : 0);
       if (sc > name) [name, read] = [sc, n];
     }
+    // Extra words in the catalog name cost a little each. Words that another line of the card
+    // shows are not extra: "Khan, Engineered Evil" also prints "Sheoldred, the Apocalypse",
+    // which TCGplayer appends to the name, so that card must not lose to "Khan … Art Card".
+    if (read) {
+      const tail = ` ${card.norm.split(" ").slice(read.split(" ").length).join(" ")} `;
+      for (const n of f.names) {
+        if (n !== read && n.replace(/[^a-z]/g, "").length >= 6 && tail.includes(` ${n} `)) {
+          name = Math.min(1, name + n.split(" ").length * 0.02);
+          break;
+        }
+      }
+    }
     return { name, read };
   });
   // Did the name read off the card match any candidate well? (If not, it may be in another language.)
@@ -166,6 +192,8 @@ export function scoreCandidates<C extends CandidateCard>(f: Features, cards: C[]
     // Alternate-art printings (numbers like 001a, R01c, 227*) lose ties to the regular card
     const variant = /\d[a-z*★]+$/i.test(card.number.split("/")[0].trim()) ? 0.01 : 0;
     let score = name * 0.62 + num * 0.3 + set * 0.08 - variant;
+    // Art Series cards share the card's name but print no rules text, type line or P/T
+    if (ART_CARD.test(card.norm) && !f.artSeries && f.rulesText) score -= 0.06;
     // Ball-pattern printings print the same name and number as the plain card; the camera can't
     // tell them apart, so the pattern chosen on the scanner decides.
     const pat = card.norm.match(PATTERN)?.[1];

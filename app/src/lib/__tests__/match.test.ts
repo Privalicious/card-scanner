@@ -228,3 +228,32 @@ describe("a stray number in rules text", () => {
     expect(scored[0].card.pid).toBe(30);
   });
 });
+
+describe("Art Series cards", () => {
+  const pool = [
+    card(728426, "Khan Engineered Evil Art Card", "49", "SDS", "mtg"),
+    card(728434, "Khan Engineered Evil Art Card Gold Stamped Signature", "49", "SDS", "mtg"),
+    card(706216, "Khan Engineered Evil Sheoldred the Apocalypse Borderless", "11", "SDS", "mtg"),
+  ];
+  const lines = [
+    { text: "Khan, Engineered Evil", y: 0.05, h: 0.04 },
+    { text: "Sheoldred, the Apocalypse", y: 0.09, h: 0.02 },
+    { text: "Legendary Creature — Phyrexian Praetor", y: 0.58 },
+    { text: "Deathtouch", y: 0.66 },
+    { text: "Whenever you draw a card, you gain 2 life.", y: 0.7 },
+    { text: "4/5", y: 0.88 },
+  ];
+
+  it("lose to the real card when rules text is read, even without the number", () => {
+    expect(scoreCandidates(extractFeatures(lines), pool)[0].card.pid).toBe(706216);
+  });
+
+  it("lose to the real card on the name lines alone", () => {
+    expect(scoreCandidates(extractFeatures(lines.slice(0, 2)), pool)[0].card.pid).toBe(706216);
+  });
+
+  it("still win when only the art card's own text is read", () => {
+    const f = extractFeatures([{ text: "Khan, Engineered Evil", y: 0.9, h: 0.03 }, { text: "Art Series", y: 0.95 }]);
+    expect(scoreCandidates(f, pool)[0].card.pid).toBe(728426);
+  });
+});

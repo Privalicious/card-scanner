@@ -220,3 +220,32 @@ export function artMargin<T>(pick: PrintPick<T>): number {
 export function needsPrint(game: string, name: string): boolean {
   return game === "riftbound" && /\brune\b/i.test(name) && !/runeblade/i.test(name);
 }
+
+/**
+ * Average brightness (0-255) of the middle of a camera frame, from a sparse 24 x 16 grid
+ * of RGBA pixels. Auto-exposure brightens dim scenes, so a low value means the camera
+ * has run out of exposure and text will read badly.
+ */
+export function frameLuma(pixels: Uint8Array, frameW: number, frameH: number, bytesPerRow: number): number {
+  "worklet";
+  let sum = 0;
+  let n = 0;
+  for (let gy = 0; gy < 16; gy++) {
+    const y = Math.floor(frameH * (0.2 + (0.6 * (gy + 0.5)) / 16));
+    for (let gx = 0; gx < 24; gx++) {
+      const x = Math.floor(frameW * (0.2 + (0.6 * (gx + 0.5)) / 24));
+      const i = y * bytesPerRow + x * 4;
+      if (i + 2 >= pixels.length) continue;
+      sum += 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+      n++;
+    }
+  }
+  return n ? sum / n : 255;
+}
+
+/** Low light comes on below `on` and goes off above `off`, so the warning doesn't flicker. */
+export function lowLightNext(wasLow: boolean, recent: number[], on = 48, off = 64): boolean {
+  if (recent.length < 3) return wasLow;
+  const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
+  return wasLow ? avg < off : avg < on;
+}

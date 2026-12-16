@@ -81,3 +81,21 @@ describe("print matching", () => {
     expect(needsPrint("mtg", "Rune of Speed")).toBe(false);
   });
 });
+
+describe("low light", () => {
+  const { frameLuma, lowLightNext } = require("../print");
+  const frame = (v: number) => new Uint8Array(64 * 48 * 4).fill(v);
+
+  it("measures frame brightness", () => {
+    expect(frameLuma(frame(30), 64, 48, 64 * 4)).toBeCloseTo(30, 5);
+    expect(frameLuma(frame(200), 64, 48, 64 * 4)).toBeCloseTo(200, 5);
+  });
+
+  it("turns on when dark and off only once clearly brighter", () => {
+    expect(lowLightNext(false, [30, 35, 40])).toBe(true);
+    expect(lowLightNext(true, [55, 58, 60])).toBe(true); // between thresholds: stays on
+    expect(lowLightNext(true, [80, 90, 85])).toBe(false);
+    expect(lowLightNext(false, [55, 58, 60])).toBe(false);
+    expect(lowLightNext(false, [10])).toBe(false); // too few readings
+  });
+});
