@@ -13,6 +13,7 @@ import { BinderReview, type Pocket } from "../components/BinderReview";
 import { CardFixer, type PendingScan } from "../components/CardFixer";
 import { ScanHistory } from "../components/ScanHistory";
 import { GRIDS, splitPockets } from "../lib/binder";
+import { familyRefs } from "../lib/artRefs";
 import { CONDITIONS, money, pickFinish, priceOf, type Condition } from "../lib/cards";
 import { askFeedback, bigPullFeedback, feedbackPrefs, loadScanPause, loadFeedback, scanFeedback } from "../lib/feedback";
 import { addToCollection, getMeta, listBinders, setMeta, getPrices, logScans, printsInFamily, recordOwnedPrices, removeFromCollection, type CardRecord, type PriceData } from "../lib/db";
@@ -190,20 +191,30 @@ export default function Scan() {
     thumbs.current = { data, at: Date.now() };
   }, []);
 
+  /** Art references: runes from the daily data; other cards from their printings' pictures (fetched once). */
+  const loadRefs = useCallback(async (top: CardRecord, family: boolean) => {
+    const key = `${family ? "f" : "r"}:${top.game}:${top.norm}`;
+    let refs = printRefs.current.get(key);
+    if (!refs) {
+      if (family) refs = await familyRefs(top);
+      else {
+        const rows = await printsInFamily(top.game, top.norm);
+        refs = rows.map((r) => ({ item: r, fp: normalizeFp(JSON.parse(r.fp) as number[]) }));
+      }
+      printRefs.current.set(key, refs);
+    }
+    return refs;
+  }, []);
+
   /** Closest print by art among the printings in this card's family, if a fresh thumbnail is in. */
-  const checkArt = useCallback(async (top: CardRecord) => {
+  const checkArt = useCallback(async (top: CardRecord, family = false) => {
     if (guideRect.current) printReq.setBlocking(JSON.stringify(guideRect.current)); // ask for the next frame's thumbnail
     const t = thumbs.current;
     if (!t || Date.now() - t.at > 800) return null;
-    let refs = printRefs.current.get(top.norm);
-    if (!refs) {
-      const rows = await printsInFamily(top.game, top.norm);
-      refs = rows.map((r) => ({ item: r, fp: normalizeFp(JSON.parse(r.fp) as number[]) }));
-      printRefs.current.set(top.norm, refs);
-    }
+    const refs = await loadRefs(top, family);
     if (!refs.length) return null;
     return pickPrint(cameraFingerprints(t.data), refs);
-  }, [printReq]);
+  }, [printReq, loadRefs]);
 
   // Runs on the JS thread for recognized frames; frames that arrive while busy or halted are dropped.
   const onText = useCallback(async (text: OcrText, frameW = 0, frameH = 0, orientation = "") => {
@@ -230,10 +241,14 @@ export default function Scan() {
       const top = best[0].card;
       const read = describeRead(features);
 
-      // Runes share their text across printings: the art decides, whether or not the number was read
-      if ((confident || nameConfident) && needsPrint(top.game, top.name)) {
+      // Runes share their text across printings: the art decides, whether or not the number was read.
+      // Any other card whose name was read but not its number, and that has several printings
+      // (regular and illustration rare, reprints), is told apart by its art too.
+      const rune = needsPrint(top.game, top.name);
+      const family = !rune && nameConfident && !confident && (await loadRefs(top, true)).length > 1;
+      if ((confident || nameConfident) && (rune || family)) {
         unsure.current = null;
-        const pick = await checkArt(top);
+        const pick = await checkArt(top, family);
         if (halted.current) return;
         // A narrower lead counts when the same print comes out on top twice in a row
         // (dark or busy art, such as the purple runes, rarely clears the full margin in one frame)

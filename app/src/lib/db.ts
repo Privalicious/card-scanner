@@ -351,6 +351,21 @@ export async function printsInFamily(game: GameKey, norm: string): Promise<(Card
   );
 }
 
+/** Every printing that shares this exact name, with its art fingerprint if one is stored. */
+export async function familyCards(game: GameKey, norm: string): Promise<(CardRecord & { fp: string | null })[]> {
+  const db = await getDb();
+  return db.getAllAsync<CardRecord & { fp: string | null }>(
+    `${CARD_SELECT.replace("SELECT", "SELECT p.fp,")} LEFT JOIN prints p ON p.pid = c.pid
+     WHERE c.game = ? AND c.norm = ? LIMIT 40`,
+    game, norm,
+  );
+}
+
+export async function savePrint(pid: number, fp: number[]) {
+  const db = await getDb();
+  await db.runAsync("INSERT OR REPLACE INTO prints (pid, fp) VALUES (?, ?)", pid, JSON.stringify(fp));
+}
+
 export async function replacePrints(prints: Record<string, number[]>) {
   const db = await getDb();
   const entries = Object.entries(prints);
