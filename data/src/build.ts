@@ -117,7 +117,7 @@ async function pool<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): 
 const round2 = (n: number | null) => (n == null ? null : Math.round(n * 100) / 100);
 
 function ext(p: TcgProduct, key: string): string | undefined {
-  return p.extendedData.find((e) => e.name === key)?.value;
+  return (p.extendedData ?? []).find((e) => e.name === key)?.value;
 }
 
 /** Singles have a collector number; sealed product, sleeves etc. do not. */
