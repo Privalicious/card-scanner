@@ -49,6 +49,8 @@ Data and images belong to their publishers and TCGplayer. Thanks to tcgcsv.com a
 - The line under the frame shows what the camera read (name, number, set code), so misreads are easy to spot.
 - Foil, condition, light and pause are along the top. **Add to collection** saves the list.
 
+**Opening packs:** tap **Open packs** on the Scan tab and enter what you paid. Scan a pack, tap **Next pack**, and repeat. The bar shows this pack's value and how close the whole box is to paying for itself; tap it for every pack's total and best pull, or to share the result. Cards you save along the way still count.
+
 **Browse:** every set for each game, newest first, plus name search across all cards. Tap a card for its prices by finish, a TCGplayer link, and a quick add to your collection.
 
 **How it reads cards:** VisionCamera with Google ML Kit text recognition reads every few camera frames on the phone, picking up the card name and collector number (plus the set code on Magic cards). `src/lib/match.ts` scores those against the card database. Simulated scans against the real catalogs (`npm test`) currently pick the right card 93% of the time for Magic, 98% for Pokémon and 97% for Riftbound, with no confident wrong picks; real photos will differ.

@@ -11,6 +11,7 @@ import { createSynchronizable, scheduleOnRN } from "react-native-worklets";
 import { BinderPicker } from "../components/BinderPicker";
 import { BinderReview, type Pocket } from "../components/BinderReview";
 import { CardFixer, type PendingScan } from "../components/CardFixer";
+import { OpeningBar, OpeningSheet } from "../components/OpeningSheet";
 import { ScanHistory } from "../components/ScanHistory";
 import { GRIDS, splitPage, type PageGuide } from "../lib/binder";
 import { familyRefs } from "../lib/artRefs";
@@ -23,6 +24,7 @@ import { readChecks, type Features, type GameKey } from "../lib/match";
 import { artMargin, cameraFingerprints, MIN_MARGIN, needsPrint, normalizeFp, pickPrint, sampleThumbs, frameLuma, lowLightNext, type GuideRect, type Orientation, type PrintRef } from "../lib/print";
 import { matchLines, matchText, rawLines } from "../lib/scanner";
 import { guideMask, insideGuide, type ViewBox } from "../lib/ocrLayout";
+import { parseOpening, startOpening, summarize, type Opening, type Pull } from "../lib/opening";
 import { loadJpNames } from "../lib/jpNames";
 import { loadSellThreshold, sellSort } from "../lib/sell";
 import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
@@ -90,6 +92,21 @@ export default function Scan() {
   const [undo, setUndo] = useState<{ label: string; run: () => void } | null>(null);
   const [saveBinder, setSaveBinder] = useState<string | null>(null);
   const [pickBinder, setPickBinder] = useState(false);
+  // Opening packs: scans count toward the current pack, against what the packs cost
+  const [opening, setOpening] = useState<Opening | null>(null);
+  const [openingSheet, setOpeningSheet] = useState(false);
+  const openingRef = useRef<Opening | null>(null);
+  /** Changes the opening and keeps it on the phone, so closing the app mid-box doesn't lose the saved packs. */
+  const updateOpening = useCallback((change: (o: Opening | null) => Opening | null) => {
+    openingRef.current = change(openingRef.current);
+    setOpening(openingRef.current);
+    setMeta("opening", openingRef.current ? JSON.stringify(openingRef.current) : "").catch(() => {});
+  }, []);
+  useEffect(() => {
+    getMeta("opening").then((v) => {
+      if (!openingRef.current) setOpening(openingRef.current = parseOpening(v));
+    }).catch(() => {});
+  }, []);
   const [flash, setFlash] = useState<{ card: CardRecord; price: number | null; sure: boolean; key: number; big: boolean; checks: ReturnType<typeof readChecks> | null } | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -137,7 +154,7 @@ export default function Scan() {
   const printRefs = useRef(new Map<string, PrintRef<CardRecord>[]>());
   const settings = useRef({ foil, condition, active, pattern });
   settings.current = { foil, condition, active, pattern };
-  halted.current = paused || !!review || !!fixing || binder || history;
+  halted.current = paused || !!review || !!fixing || binder || history || openingSheet;
 
   useFocusEffect(
     useCallback(() => {
@@ -189,8 +206,12 @@ export default function Scan() {
     };
   }, []);
 
+  /** Which pack a card scanned now belongs to, if packs are being opened. */
+  const packTag = () => (openingRef.current ? { id: openingRef.current.id, pack: openingRef.current.pack } : undefined);
+
   const add = useCallback(async (card: CardRecord, alternatives: CardRecord[], confident: boolean, features?: Features) => {
-    const p = { ...(await toPending(card, alternatives, confident)), ctx: scanCtx.current };
+    const opened = packTag();
+    const p = { ...(await toPending(card, alternatives, confident)), ctx: scanCtx.current, opened };
     setPending((xs) => [p, ...xs]);
     logScans([{ pid: card.pid, game: card.game, finish: p.finish, condition: p.condition }]).catch(() => {});
     scanFeedback(confident ? "sure" : "check");
@@ -448,10 +469,16 @@ export default function Scan() {
     const where = saveBinder ?? "your collection";
     setStatus({ text: `Saved ${saved.length} card${saved.length === 1 ? "" : "s"} to ${where}`, tone: "good" });
     setPending([]);
+    // Saved cards leave the list but still count toward the opening
+    const o = openingRef.current;
+    const pulls = o ? pullsOf(saved, o) : [];
+    if (o && pulls.length) updateOpening((x) => x && { ...x, saved: [...x.saved, ...pulls] });
     gate.current.reset();
     offerUndo(`Saved ${saved.length} to ${where}`, async () => {
       await removeFromCollection(items);
-      setPending(saved);
+      setPending((xs) => [...xs, ...saved]);
+      const keys = new Set(pulls.map((p) => p.key));
+      if (o && keys.size) updateOpening((x) => (x?.id === o.id ? { ...x, saved: x.saved.filter((p) => !keys.has(p.key)) } : x));
       setStatus({ text: "Save undone", tone: "warn" });
     });
   };
@@ -461,6 +488,24 @@ export default function Scan() {
     setPending([]);
     gate.current.reset();
     offerUndo(`Cleared ${cleared.length} card${cleared.length === 1 ? "" : "s"}`, () => setPending((xs) => [...cleared, ...xs]));
+  };
+
+  // ---- opening packs ----
+  const openingSum = opening ? summarize(opening, pullsOf(pending, opening)) : null;
+
+  const nextPack = () => {
+    const done = openingSum?.packs.find((p) => p.pack === opening?.pack);
+    if (!done) return;
+    updateOpening((o) => o && { ...o, pack: o.pack + 1 });
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setStatus({ text: `Pack ${done.pack}: ${money(done.total)}`, tone: "good" });
+  };
+
+  const endOpening = () => {
+    const ended = openingRef.current;
+    setOpeningSheet(false);
+    updateOpening(() => null);
+    offerUndo("Pack opening ended", () => updateOpening((o) => o ?? ended));
   };
 
   // ---- binder mode: one photo of a whole page ----
@@ -512,7 +557,8 @@ export default function Scan() {
       pageCtx.current = null;
     }
     const chosen = pockets.filter((p) => p.chosen >= 0 && p.options[p.chosen]);
-    const scans = await Promise.all(chosen.map((p) => toPending(p.options[p.chosen], p.options, p.confident)));
+    const opened = packTag();
+    const scans: PendingScan[] = await Promise.all(chosen.map(async (p) => ({ ...(await toPending(p.options[p.chosen], p.options, p.confident)), opened })));
     setPending((xs) => [...scans, ...xs]);
     logScans(scans.map((p) => ({ pid: p.card.pid, game: p.card.game, finish: p.finish, condition: p.condition }))).catch(() => {});
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -609,6 +655,10 @@ export default function Scan() {
           </View>
         </View>
 
+        {opening && openingSum && (
+          <OpeningBar opening={opening} summary={openingSum} onOpen={() => setOpeningSheet(true)} onNext={nextPack} />
+        )}
+
         {/* What is being scanned, then scanner tools; each a single scrolling row */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipScroll} contentContainerStyle={s.topRow}>
           {games.map((g) => (
@@ -627,6 +677,8 @@ export default function Scan() {
           <Chip icon={paused ? "play" : "pause"} on={paused} label={paused ? "Paused" : "Pause"} iconOnly={!paused} onPress={() => setPaused(!paused)} />
           <Chip icon="book-open-page-variant-outline" on={binder} label="Binder page" onPress={() => { setBinder(!binder); setStatus(null); }} />
           {binder && <Chip on label={grid.label} onPress={() => { const n = (gridIdx + 1) % GRIDS.length; setGridIdx(n); setMeta("binderGrid", GRIDS[n].label).catch(() => {}); }} />}
+          <Chip icon="package-variant" on={!!opening} label="Open packs"
+            onPress={() => { if (!opening) updateOpening(() => startOpening()); setOpeningSheet(true); }} />
           <Chip icon="history" label="History" onPress={() => setHistory(true)} />
           <Chip icon="text-recognition" on={showRaw} label="Show text read" iconOnly onPress={() => setShowRaw(!showRaw)} />
         </ScrollView>
@@ -782,9 +834,25 @@ export default function Scan() {
           onClose={() => setPickBinder(false)}
         />
       )}
+      {openingSheet && opening && openingSum && (
+        <OpeningSheet
+          opening={opening}
+          summary={openingSum}
+          onCost={(cost) => updateOpening((o) => o && { ...o, cost })}
+          onEnd={endOpening}
+          onClose={() => setOpeningSheet(false)}
+        />
+      )}
       {history && <ScanHistory onRestore={restoreFromHistory} onClose={() => setHistory(false)} />}
     </View>
   );
+}
+
+/** The cards on the scan list that were pulled in this opening. */
+function pullsOf(scans: PendingScan[], o: Opening): Pull[] {
+  return scans
+    .filter((p) => p.opened?.id === o.id)
+    .map((p) => ({ key: p.key, pack: p.opened!.pack, name: p.card.name, price: priceOf(p.prices, p.finish) }));
 }
 
 /** A short line on what the camera read, e.g. Read: "pikachu" · #25/165. */

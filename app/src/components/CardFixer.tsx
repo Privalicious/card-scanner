@@ -1,3 +1,4 @@
+import type { PackTag } from "../lib/opening";
 import type { ScanContext } from "../lib/scanReport";
 import { useEffect, useState } from "react";
 import { CardImage } from "./CardImage";
@@ -16,6 +17,8 @@ export interface PendingScan {
   prices?: PriceData;
   /** What the scanner read for this card, kept for a scan report if the card is corrected */
   ctx?: ScanContext | null;
+  /** The pack it came from, when scanned during a pack opening */
+  opened?: PackTag;
 }
 
 /** Sheet for checking a scan: pick another printing, search by name, set finish and condition. */
