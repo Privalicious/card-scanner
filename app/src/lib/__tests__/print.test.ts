@@ -50,10 +50,10 @@ describe("print matching", () => {
   it.each([
     ["right", 1],
     ["left", 3],
+    ["up", 3], // a phone held flat over a table can call a sideways frame upright
   ] as const)("finds the right art with the frame turned %s", (orientation, turn) => {
     for (let k = 0; k < arts.length; k++) {
       const f = cameraFrame(arts[k], turn);
-      // Either quarter-turn direction is covered, so both orientation labels work
       const thumbs = sampleThumbs(f.buf, f.fw, f.fh, f.bpr, orientation, false, guide);
       const pick = pickPrint(cameraFingerprints(thumbs), refs);
       expect(pick.best).toBe(k);

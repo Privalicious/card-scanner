@@ -21,10 +21,72 @@ export interface GuideRect { x: number; y: number; width: number; height: number
 
 export type Orientation = "up" | "right" | "down" | "left";
 
+/** A patch of the screen to sample from a camera frame: its centre and size, and how far it is turned (radians, clockwise). */
+export interface ViewPatch { cx: number; cy: number; width: number; height: number; angle?: number; viewW: number; viewH: number }
+
 /**
- * Two RGB thumbnails (THUMB_W x THUMB_H x 3 each, back to back) of the guide
- * area, one for each way the camera's buffer may be turned relative to the
- * screen. The view shows the frame scaled to cover it, centred.
+ * Quarter turns clockwise the frame's pixels are from upright on screen. The frame's own
+ * orientation flag can be wrong (it says "up" for a landscape buffer when the phone is held
+ * flat over a table), so a landscape frame in a portrait view always counts as sideways; and
+ * Android back cameras lie the "left" way unless the frame says "right".
+ */
+export function bufferTurn(frameW: number, frameH: number, orientation: string, viewW: number, viewH: number): number {
+  "worklet";
+  const sideways = frameW !== frameH && viewW !== viewH ? frameW > frameH !== viewW > viewH : orientation === "left" || orientation === "right";
+  if (sideways) return orientation === "right" ? 1 : 3;
+  return orientation === "down" ? 2 : 0;
+}
+
+/**
+ * RGB samples (cols x rows x 3) of a patch of the screen. The view shows the frame scaled to
+ * cover it, centred. `turn`: quarter turns clockwise the buffer is from upright. Each sample
+ * averages `taps` x `taps` points spread over its cell.
+ */
+export function samplePatch(
+  pixels: Uint8Array, frameW: number, frameH: number, bytesPerRow: number,
+  turn: number, mirrored: boolean, patch: ViewPatch, cols: number, rows: number, taps = 3,
+): number[] {
+  "worklet";
+  const sideways = turn === 1 || turn === 3;
+  const W = sideways ? frameH : frameW; // upright image size
+  const H = sideways ? frameW : frameH;
+  const scale = Math.max(patch.viewW / W, patch.viewH / H);
+  const ox = (patch.viewW - W * scale) / 2;
+  const oy = (patch.viewH - H * scale) / 2;
+  const cos = Math.cos(patch.angle ?? 0), sin = Math.sin(patch.angle ?? 0);
+  const step = Math.max(1, Math.round((patch.width / cols / scale) / taps));
+  const lo = -Math.floor(taps / 2), hi = lo + taps, n = taps * taps;
+  const out: number[] = [];
+  for (let ty = 0; ty < rows; ty++) {
+    for (let tx = 0; tx < cols; tx++) {
+      const du = ((tx + 0.5) / cols - 0.5) * patch.width;
+      const dv = ((ty + 0.5) / rows - 0.5) * patch.height;
+      let ux = Math.round((patch.cx + du * cos - dv * sin - ox) / scale);
+      const uy = Math.round((patch.cy + du * sin + dv * cos - oy) / scale);
+      if (mirrored) ux = W - 1 - ux;
+      let r = 0, g = 0, b = 0;
+      for (let dy = lo; dy < hi; dy++) {
+        for (let dx = lo; dx < hi; dx++) {
+          const px = Math.min(W - 1, Math.max(0, ux + dx * step));
+          const py = Math.min(H - 1, Math.max(0, uy + dy * step));
+          // Upright point to buffer point for a buffer turned `turn` quarter turns clockwise
+          let bx = px, by = py;
+          if (turn === 1) { bx = H - 1 - py; by = px; }
+          else if (turn === 2) { bx = W - 1 - px; by = H - 1 - py; }
+          else if (turn === 3) { bx = py; by = W - 1 - px; }
+          const i = by * bytesPerRow + bx * 4;
+          r += pixels[i]; g += pixels[i + 1]; b += pixels[i + 2];
+        }
+      }
+      out.push(Math.round(r / n), Math.round(g / n), Math.round(b / n));
+    }
+  }
+  return out;
+}
+
+/**
+ * An RGB thumbnail (THUMB_W x THUMB_H x 3) of the guide, or of the card when its outline is
+ * known (`angle`: how far it is turned).
  */
 export function sampleThumbs(
   pixels: Uint8Array,
@@ -34,49 +96,15 @@ export function sampleThumbs(
   orientation: Orientation,
   mirrored: boolean,
   guide: GuideRect,
+  angle = 0,
 ): number[] {
   "worklet";
-  const sideways = orientation === "left" || orientation === "right";
-  const W = sideways ? frameH : frameW; // upright image size
-  const H = sideways ? frameW : frameH;
-  const scale = Math.max(guide.viewW / W, guide.viewH / H);
-  const ox = (guide.viewW - W * scale) / 2;
-  const oy = (guide.viewH - H * scale) / 2;
-  const cx = guide.x + guide.width / 2;
-  const cy = guide.y + guide.height / 2;
-  const rw = guide.width * EXPAND;
-  const rh = guide.height * EXPAND;
-  // Each thumbnail pixel averages a 3 x 3 patch spread over its cell
-  const step = Math.max(1, Math.round((rw / THUMB_W / scale) / 3));
-  const turns = sideways ? [1, 3] : [0, 2];
-  const out: number[] = [];
-  for (const turn of turns) {
-    for (let ty = 0; ty < THUMB_H; ty++) {
-      for (let tx = 0; tx < THUMB_W; tx++) {
-        const vx = cx + ((tx + 0.5) / THUMB_W - 0.5) * rw;
-        const vy = cy + ((ty + 0.5) / THUMB_H - 0.5) * rh;
-        let ux = Math.round((vx - ox) / scale);
-        const uy = Math.round((vy - oy) / scale);
-        if (mirrored) ux = W - 1 - ux;
-        let r = 0, g = 0, b = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const px = Math.min(W - 1, Math.max(0, ux + dx * step));
-            const py = Math.min(H - 1, Math.max(0, uy + dy * step));
-            // Upright point to buffer point for a buffer turned `turn` quarter turns clockwise
-            let bx = px, by = py;
-            if (turn === 1) { bx = H - 1 - py; by = px; }
-            else if (turn === 2) { bx = W - 1 - px; by = H - 1 - py; }
-            else if (turn === 3) { bx = py; by = W - 1 - px; }
-            const i = by * bytesPerRow + bx * 4;
-            r += pixels[i]; g += pixels[i + 1]; b += pixels[i + 2];
-          }
-        }
-        out.push(Math.round(r / 9), Math.round(g / 9), Math.round(b / 9));
-      }
-    }
-  }
-  return out;
+  const patch = {
+    cx: guide.x + guide.width / 2, cy: guide.y + guide.height / 2,
+    width: guide.width * EXPAND, height: guide.height * EXPAND, angle, viewW: guide.viewW, viewH: guide.viewH,
+  };
+  const turn = bufferTurn(frameW, frameH, orientation, guide.viewW, guide.viewH);
+  return samplePatch(pixels, frameW, frameH, bytesPerRow, turn, mirrored, patch, THUMB_W, THUMB_H);
 }
 
 /** Grid colours from an RGBA image; the same grid as data/src/prints.ts. */
