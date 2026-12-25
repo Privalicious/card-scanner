@@ -28,16 +28,18 @@ export function rawLines(result: Text): RawLine[] {
     }));
 }
 
-let last: { key: string; result: ScanResult | null } | null = null;
+const last = new Map<string, { key: string; result: ScanResult | null }>();
 
-export async function matchText(result: Text, games: GameKey[], opts: ScoreOptions = {}, keep?: (lines: RawLine[]) => RawLine[]): Promise<ScanResult | null> {
+/** `area`: names what `keep` keeps ("card", "guide"), so a reading of one is not reused for the other. */
+export async function matchText(result: Text, games: GameKey[], opts: ScoreOptions = {}, keep?: (lines: RawLine[]) => RawLine[], area = ""): Promise<ScanResult | null> {
   // The camera often delivers the same reading several frames in a row; reuse the match
   const key = `${games.join(",")}|${opts.pattern ?? ""}|${result.resultText}`;
-  if (last?.key === key) return last.result;
+  const hit = last.get(area);
+  if (hit?.key === key) return hit.result;
   // Japanese names become the English names the catalog uses
   const lines = translateLines(rawLines(result));
   const out = await matchLines(keep ? keep(lines) : lines, games, opts);
-  last = { key, result: out };
+  last.set(area, { key, result: out });
   return out;
 }
 

@@ -13,6 +13,8 @@ export interface ScanContext {
   orientation: string;
   /** The card guide (live) or page guide (binder) on screen, in view points */
   guide: { x: number; y: number; width: number; height: number; viewW: number; viewH: number } | null;
+  /** The tracked outline of the card (upright rectangle), when the text was read from it */
+  card?: ScanContext["guide"];
   games: string[];
   pattern?: string;
   grid?: string;

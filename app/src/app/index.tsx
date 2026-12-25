@@ -25,9 +25,11 @@ import { artMargin, cameraFingerprints, MIN_MARGIN, needsPrint, normalizeFp, pic
 import { matchLines, matchText, rawLines } from "../lib/scanner";
 import { guideMask, insideGuide, type ViewBox } from "../lib/ocrLayout";
 import { parseOpening, startOpening, summarize, type Opening, type Pull } from "../lib/opening";
+import { boxRect, CardTracker, findCard, sampleArea, toView, type CardBox } from "../lib/cardTrack";
 import { loadJpNames } from "../lib/jpNames";
 import { loadSellThreshold, sellSort } from "../lib/sell";
 import { enabledGames, GAME_LABELS, lastSync, sync } from "../lib/sync";
+import { TrackBox, type TrackBoxHandle } from "../components/TrackBox";
 import { GradButton, frameBorder } from "../components/Themed";
 import { C, display, L, label, themed } from "../lib/theme";
 
@@ -44,6 +46,8 @@ const PATTERNS = [
   { key: "master ball", label: "Master Ball pattern" },
   { key: "energy", label: "Energy symbol pattern" },
 ];
+/** Text is kept a little beyond the tracked outline, which can sit just inside a dark card's edge. */
+const CARD_SLACK = 1.18;
 const BIG_PULL = 20; // dollars
 const ART_WAIT_READ_MS = 700; // number read too: a short look at the art, then trust the number
 
@@ -148,6 +152,20 @@ export default function Scan() {
     setLowLight((was) => lowLightNext(was, r));
   }, []);
   const guideRef = useRef<ComponentRef<typeof View>>(null);
+  // Card tracking: the frame worklet looks for the card's outline around `trackGuide` (the guide, or "" when off)
+  const trackGuide = useMemo(() => createSynchronizable<string>(""), []);
+  const trackAngle = useMemo(() => createSynchronizable<number | null>(null), []);
+  const trackNext = useMemo(() => createSynchronizable<number>(0), []);
+  const tracker = useRef(new CardTracker());
+  const trackBox = useRef<TrackBoxHandle>(null);
+  const [tracking, setTracking] = useState(false);
+  const onTrack = useCallback((found: CardBox | null) => {
+    const guide = guideRect.current;
+    if (!guide) return;
+    const box = halted.current ? (tracker.current.reset(), null) : tracker.current.push(found);
+    trackBox.current?.show(box, guide);
+    setTracking(!!box);
+  }, []);
   const thumbs = useRef<{ data: number[]; at: number } | null>(null);
   const artWait = useRef<{ norm: string; since: number } | null>(null);
   const lastArt = useRef<number | null>(null);
@@ -234,10 +252,13 @@ export default function Scan() {
     if (!root || !guide) return;
     root.measureInWindow((rx, ry, viewW, viewH) => {
       guide.measureInWindow((gx, gy, width, height) => {
-        if (width > 0 && viewW > 0) guideRect.current = { x: gx - rx, y: gy - ry, width, height, viewW, viewH };
+        if (width > 0 && viewW > 0) {
+          guideRect.current = { x: gx - rx, y: gy - ry, width, height, viewW, viewH };
+          trackGuide.setBlocking(JSON.stringify(guideRect.current));
+        }
       });
     });
-  }, []);
+  }, [trackGuide]);
 
   // Where the binder-page guide sits, to tell which pocket each line of the photo is in
   const pageRef = useRef<ComponentRef<typeof View>>(null);
@@ -273,7 +294,9 @@ export default function Scan() {
 
   /** Closest print by art among the printings in this card's family, if a fresh thumbnail is in. */
   const checkArt = useCallback(async (top: CardRecord, family = false) => {
-    if (guideRect.current) printReq.setBlocking(JSON.stringify(guideRect.current)); // ask for the next frame's thumbnail
+    // Ask for the next frame's thumbnails: the guide, and the card itself when its outline is known
+    const guide = guideRect.current, box = tracker.current.box;
+    if (guide) printReq.setBlocking(JSON.stringify({ guide, card: box && boxRect(box, guide), angle: box?.angle ?? 0 }));
     const t = thumbs.current;
     if (!t || Date.now() - t.at > 800) return null;
     const refs = await loadRefs(top, family);
@@ -290,19 +313,26 @@ export default function Scan() {
       return;
     }
     busy.current = true;
+    const box = tracker.current.box;
+    const card = box && guideRect.current ? boxRect(box, guideRect.current) : null;
     if (showRawRef.current) {
       setRaw(text.resultText.slice(0, 400));
       // Draw where each line was placed on screen, to check the frame filter on a real phone
       const g = guideRect.current;
       if (g && frameW && frameH) {
-        const m = guideMask(rawLines(text), frameW, frameH, orientation, g);
-        setDebug({ boxes: m.boxes, info: `${frameW}×${frameH} ${orientation} · ${m.mode} · view ${Math.round(g.viewW)}×${Math.round(g.viewH)}` });
+        const m = guideMask(rawLines(text), frameW, frameH, orientation, card ?? g, card ? CARD_SLACK : undefined);
+        setDebug({ boxes: m.boxes, info: `${frameW}×${frameH} ${orientation} · ${m.mode} · ${card ? "card" : "guide"} · view ${Math.round(g.viewW)}×${Math.round(g.viewH)}` });
       }
     } else if (debugOn.current) setDebug(null);
     try {
-      const result = text.blocks.length
-        ? await matchText(text, settings.current.active, { pattern: settings.current.pattern || undefined }, (lines) => insideGuide(lines, frameW, frameH, orientation, guideRect.current))
-        : null;
+      const read = (from: "card" | "guide", area: GuideRect | null, slack?: number) =>
+        matchText(text, settings.current.active, { pattern: settings.current.pattern || undefined }, (lines) => insideGuide(lines, frameW, frameH, orientation, area, slack), from);
+      let result: Awaited<ReturnType<typeof read>> = null;
+      if (text.blocks.length) {
+        // The card's own text first; if that isn't clear (the outline may be on the wrong edge), all text in the guide
+        if (card) result = await read("card", card, CARD_SLACK);
+        if (!result?.confident && !result?.nameConfident) result = (await read("guide", guideRect.current)) ?? result;
+      }
       if (halted.current) return;
       if (!result) {
         gate.current.push(null, false);
@@ -314,9 +344,10 @@ export default function Scan() {
       const top = best[0].card;
       scanCtx.current = {
         mode: "live", frameW, frameH, orientation, guide: guideRect.current ? { ...guideRect.current } : null,
+        ...(card ? { card } : {}),
         games: [...settings.current.active], pattern: settings.current.pattern || undefined, lines: compactLines(rawLines(text)),
       };
-      const read = describeRead(features);
+      const readLine = describeRead(features);
 
       // Runes share their text across printings: the art decides, whether or not the number was read.
       // Any other card whose name was read but not its number, and that has several printings
@@ -336,7 +367,7 @@ export default function Scan() {
           // Same art reprinted in several sets: take the newest, and only call it exact if there's one
           const card = [...pick.sameArt].sort((a, b) => (b.released ?? "").localeCompare(a.released ?? ""))[0];
           const exact = pick.sameArt.length === 1;
-          setStatus({ text: `${card.name} · ${card.setAbbr}${exact ? "" : " (checking printing…)"}`, read: `${read} · art match` });
+          setStatus({ text: `${card.name} · ${card.setAbbr}${exact ? "" : " (checking printing…)"}`, read: `${readLine} · art match` });
           if (gate.current.push(`a:${card.pid}`, true, Date.now(), 2, top.norm)) {
             await add(card, pick.ranked.map((m) => m.item), exact, features);
           }
@@ -346,14 +377,14 @@ export default function Scan() {
         if (!artWait.current || artWait.current.norm !== top.norm) artWait.current = { norm: top.norm, since: now };
         // When the number was read too, give the art only a moment, then trust the number
         if (now - artWait.current.since < (confident ? ART_WAIT_READ_MS : ART_WAIT_MS)) {
-          setStatus({ text: `${top.name} (checking art…)`, read });
+          setStatus({ text: `${top.name} (checking art…)`, read: readLine });
           gate.current.push(`w:${top.norm}`, false);
           return;
         }
         // Art unclear: add the closest-looking print, marked to check
         if (pick?.best && !confident) {
           const card = pick.best;
-          setStatus({ text: `${card.name} (checking printing…)`, read });
+          setStatus({ text: `${card.name} (checking printing…)`, read: readLine });
           if (gate.current.push(`n:${top.norm}`, true, now, 2, top.norm)) {
             artWait.current = null;
             await add(card, pick.ranked.map((m) => m.item), false, features);
@@ -366,7 +397,7 @@ export default function Scan() {
       if (confident || nameConfident) {
         unsure.current = null;
         const key = confident ? `p:${top.pid}` : `n:${top.norm}`;
-        setStatus({ text: `${top.name}${confident ? "" : " (checking printing…)"}`, read });
+        setStatus({ text: `${top.name}${confident ? "" : " (checking printing…)"}`, read: readLine });
         // Name and number both matched: one read is enough. Name only: wait for a second read.
         if (gate.current.push(key, true, Date.now(), 2, top.norm)) {
           // Name-only matches are added as the newest printing, marked to check
@@ -380,7 +411,7 @@ export default function Scan() {
       const key = top.norm;
       const now = Date.now();
       if (!unsure.current || unsure.current.key !== key) unsure.current = { key, since: now };
-      setStatus({ text: `Reading… maybe ${top.name}`, read, tone: "warn" });
+      setStatus({ text: `Reading… maybe ${top.name}`, read: readLine, tone: "warn" });
       if (now - unsure.current.since >= ASK_AFTER_MS) {
         unsure.current = null;
         askFeedback();
@@ -422,13 +453,34 @@ export default function Scan() {
           // No pixels this frame
         }
       }
+      // Where is the card? Rests three times as long as each look took, so text reading keeps most of the thread
+      const area = trackGuide.getDirty();
+      const started = Date.now();
+      if (area !== "" && started >= trackNext.getDirty() && frame.hasPixelBuffer) {
+        let found: CardBox | null = null;
+        try {
+          const guide = JSON.parse(area) as GuideRect;
+          const px = new Uint8Array(frame.getPixelBuffer());
+          const card = findCard(sampleArea(px, frame.width, frame.height, frame.bytesPerRow, frame.orientation as Orientation, frame.isMirrored, guide), trackAngle.getDirty());
+          trackAngle.setBlocking(card ? card.angle : null);
+          found = card ? toView(card, guide) : null;
+        } catch {
+          // No pixels this frame
+        }
+        const ended = Date.now();
+        trackNext.setBlocking(ended + Math.max(60, (ended - started) * 3));
+        scheduleOnRN(onTrack, found);
+      }
       const req = printReq.getDirty();
       if (req !== "" && frame.hasPixelBuffer) {
         printReq.setBlocking("");
         try {
-          const guide = JSON.parse(req) as GuideRect;
+          const { guide, card, angle } = JSON.parse(req) as { guide: GuideRect; card: GuideRect | null; angle: number };
           const px = new Uint8Array(frame.getPixelBuffer());
-          scheduleOnRN(onThumbs, sampleThumbs(px, frame.width, frame.height, frame.bytesPerRow, frame.orientation as Orientation, frame.isMirrored, guide));
+          const o = frame.orientation as Orientation;
+          let thumb = sampleThumbs(px, frame.width, frame.height, frame.bytesPerRow, o, frame.isMirrored, guide);
+          if (card) thumb = thumb.concat(sampleThumbs(px, frame.width, frame.height, frame.bytesPerRow, o, frame.isMirrored, card, angle));
+          scheduleOnRN(onThumbs, thumb);
         } catch {
           // No pixels this frame; the next request will try again
         }
@@ -620,6 +672,9 @@ export default function Scan() {
           style={StyleSheet.absoluteFill}
           device={device}
           isActive={focused && appActive && hasData === true}
+          // Not the default "device": held flat over a table, the phone can't tell which way it is turned, so
+          // frames got marked upright when they were sideways, and text and art were read turned a quarter turn
+          orientationSource="interface"
           outputs={binder ? [photoOutput] : [frameOutput]}
           torchMode={torch ? "on" : "off"}
           enableNativeZoomGesture
@@ -633,6 +688,9 @@ export default function Scan() {
           ))}
           <Text style={{ position: "absolute", left: 8, top: "52%", color: "#fff", backgroundColor: "rgba(0,0,0,0.7)", fontSize: 11, padding: 4 }}>{debug.info}</Text>
         </View>
+      )}
+      {!binder && live && (
+        <TrackBox ref={trackBox} color={status?.tone === "good" ? C.good : status?.tone === "warn" ? C.warn : C.accent} />
       )}
       <SafeAreaView style={s.fill} edges={["top"]}>
         {/* Running tally */}
@@ -702,7 +760,7 @@ export default function Scan() {
           </View>
         ) : (
         <View style={s.guideWrap} pointerEvents="box-none">
-          <View ref={guideRef} onLayout={measureGuide} style={[s.guide, frameBorder(), status?.tone === "good" && sides(C.good), status?.tone === "warn" && sides(C.warn)]} />
+          <View ref={guideRef} onLayout={measureGuide} style={[s.guide, frameBorder(), tracking && live && { opacity: 0.35 }, status?.tone === "good" && sides(C.good), status?.tone === "warn" && sides(C.warn)]} />
           <View style={s.statusBox}>
             <Text style={s.statusText} numberOfLines={1}>
               {paused ? "Paused" : review ? "Waiting for you" : status?.text ?? "Hold a card in the frame"}

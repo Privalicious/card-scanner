@@ -43,6 +43,7 @@ Data and images belong to their publishers and TCGplayer. Thanks to tcgcsv.com a
 **First run:** open the **Card data** tab, pick your games and tap **Download card data** (about 5 MB, a minute or so to save). After that, scanning works offline and prices refresh once a day when you open the app.
 
 **Scanning:** it's a live scanner, with no shutter button. Hold a card in the frame.
+- A box snaps onto the card and follows it. It turns green when the card is read and orange when it is not sure. The card does not have to line up with the frame.
 - A card it is sure of goes straight into the list, and the running count and total value show at the top.
 - If it can read the name but not the exact printing, the card is added as the newest printing and marked "check printing" in orange. Tap it in the list to pick the right one.
 - If it can't tell which card it is, scanning pauses with a "Which card is this?" panel. Pick the card, or tap Rescan to try again.
